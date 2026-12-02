@@ -288,6 +288,24 @@ runs:
           choco install llvm -y --no-progress
           echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
         fi
+        # The MSVC STL that ships with Visual Studio 18 (14.52+) refuses any
+        # clang older than 22 (error STL1000), and the image's LLVM can lag the
+        # image's Visual Studio. Upgrade LLVM when it is too old; if the newest
+        # package is still behind, use the STL's documented escape hatch.
+        clang_major() { clang --version 2>/dev/null | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1; }
+        export PATH="/c/Program Files/LLVM/bin:$PATH"
+        major="$(clang_major)"
+        echo "engine toolchain: clang ${major:-unknown}"
+        if [ -z "$major" ] || [ "$major" -lt 22 ]; then
+          choco upgrade llvm -y --no-progress || true
+          echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
+          major="$(clang_major)"
+          echo "engine toolchain: clang ${major:-unknown} after upgrade"
+        fi
+        if [ -z "$major" ] || [ "$major" -lt 22 ]; then
+          echo "CXXFLAGS=${CXXFLAGS:+$CXXFLAGS }-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
+          echo "engine toolchain: clang still older than the MSVC STL expects; allowing the mismatch"
+        fi
 
 
     # nvcc on Windows accepts only cl as its host compiler and finds it on PATH.
