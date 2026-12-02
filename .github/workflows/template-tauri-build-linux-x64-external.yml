@@ -129,6 +129,35 @@ jobs:
           yarn --version
           yarn config set -H enableImmutableInstalls false
 
+      # Compiler cache for the Rust app and the llama.cpp engine (C/C++),
+      # kept in the GitHub Actions cache: a release that changes a little
+      # recompiles only that. If the cache cannot be reached, sccache falls
+      # back to compiling directly instead of failing the build.
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Compile through sccache
+        shell: bash
+        run: |
+          {
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+            echo "RUSTC_WRAPPER=sccache"
+            echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          } >> "$GITHUB_ENV"
+
+      # Crate downloads: the same Cargo.lock needs the same sources.
+      - name: Cache Cargo downloads
+        uses: actions/cache@v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
       - name: Build app
         run: |
           make build
@@ -137,6 +166,11 @@ jobs:
           RELEASE_CHANNEL: '${{ inputs.channel }}'
           AUTO_UPDATER_DISABLED: ${{ inputs.disable_updater && 'true' || 'false' }}
           TAURI_TRAY: libappindicator3
+
+      - name: Compiler cache hits
+        if: always()
+        shell: bash
+        run: sccache --show-stats || true
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4.6.2
