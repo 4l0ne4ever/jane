@@ -302,12 +302,6 @@ runs:
           major="$(clang_major)"
           echo "engine toolchain: clang ${major:-unknown} after upgrade"
         fi
-        # clang 23 turns -Wincompatible-pointer-types into an error, which
-        # ggml-cpu's x86 quants.c (const char * helpers fed block pointers)
-        # trips. The code is correct; keep it a warning.
-        if [ -n "$major" ] && [ "$major" -ge 23 ]; then
-          echo "CFLAGS=${CFLAGS:+$CFLAGS }-Wno-error=incompatible-pointer-types" >> "$GITHUB_ENV"
-        fi
         if [ -z "$major" ] || [ "$major" -lt 22 ]; then
           echo "CXXFLAGS=${CXXFLAGS:+$CXXFLAGS }-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
           echo "engine toolchain: clang still older than the MSVC STL expects; allowing the mismatch"

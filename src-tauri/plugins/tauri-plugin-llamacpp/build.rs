@@ -152,6 +152,11 @@ mod engine {
             "-DCMAKE_TOOLCHAIN_FILE={}",
             cmake_path(&src.join(toolchain))
         ));
+        // clang 23 makes -Wincompatible-pointer-types an error by default, and
+        // ggml-cpu's x86 quants.c passes block pointers to `const char *`
+        // helpers. Keep it a warning. Set here rather than through CFLAGS,
+        // which cc-rs would also hand to cl.exe for other crates.
+        cmd.arg("-DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types");
         windows_cuda_host_compiler(cmd);
     }
 
