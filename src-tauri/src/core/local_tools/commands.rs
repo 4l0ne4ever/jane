@@ -150,12 +150,13 @@ async fn probe_tool(tool: LocalTool, home: &Path) -> LocalToolStatus {
 #[tauri::command]
 pub async fn detect_local_tools() -> Result<Vec<LocalToolStatus>, String> {
     let home = home()?;
-    let (ollama, lmstudio, hf) = tokio::join!(
+    let (ollama, lmstudio, splash, hf) = tokio::join!(
         probe_tool(LocalTool::Ollama, &home),
         probe_tool(LocalTool::Lmstudio, &home),
+        probe_tool(LocalTool::Splash, &home),
         probe_tool(LocalTool::Hf, &home),
     );
-    Ok(vec![ollama, lmstudio, hf])
+    Ok(vec![ollama, lmstudio, splash, hf])
 }
 
 /// The command that installs `tool`, and starts it where it is a server.
@@ -224,6 +225,21 @@ echo "Installed to $DEST/Ollama.app, starting it..."
             ]);
             Ok(cmd)
         }
+        LocalTool::Splash if cfg!(target_os = "macos") => {
+            let script = r#"set -euo pipefail
+if command -v brew >/dev/null 2>&1; then
+  echo "Installing Splash via Homebrew..."
+  brew install incoai/tap/splash
+else
+  echo "Homebrew is required to install the splash CLI. Install Homebrew from https://brew.sh or download Splash.dmg from https://github.com/4l0ne4ever/splashLogprob/releases" >&2
+  exit 1
+fi
+"#;
+            let mut cmd = Command::new("/bin/bash");
+            cmd.args(["-c", script]);
+            Ok(cmd)
+        }
+        LocalTool::Splash => Err("Splash is only supported on Apple Silicon macOS".into()),
         LocalTool::Lmstudio => {
             let script = r#"set -euo pipefail
 curl -fsSL https://lmstudio.ai/install.sh | bash
@@ -431,6 +447,24 @@ pub async fn start_local_tool<R: Runtime>(
             cmd.arg("serve");
             cmd
         }
+        LocalTool::Splash if cfg!(target_os = "macos") => {
+            if let Some(app) = path
+                .ancestors()
+                .find(|p| p.extension().is_some_and(|e| e == "app"))
+                .map(Path::to_path_buf)
+            {
+                let mut cmd = Command::new("/usr/bin/open");
+                cmd.arg("-a").arg(app);
+                cmd
+            } else if Path::new("/Applications/Splash.app").is_dir() {
+                let mut cmd = Command::new("/usr/bin/open");
+                cmd.args(["-a", "/Applications/Splash.app"]);
+                cmd
+            } else {
+                return Err("Pick a model to start `splash serve`, or install Splash.app".into());
+            }
+        }
+        LocalTool::Splash => return Err("Splash is only supported on Apple Silicon macOS".into()),
         LocalTool::Lmstudio => {
             // `server start` boots the daemon first when it is not up.
             let mut cmd = Command::new(&path);
@@ -468,6 +502,39 @@ pub async fn start_local_tool<R: Runtime>(
             let _ = child.wait().await;
         });
     }
+    Ok(())
+}
+
+/// Starts `splash serve --model <model> [--port <port>]` in the background.
+#[tauri::command]
+pub async fn serve_splash_model<R: Runtime>(
+    window: WebviewWindow<R>,
+    model: String,
+    port: Option<u16>,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    let trimmed = model.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return Err("Invalid Splash model identifier".into());
+    }
+    let home = home()?;
+    let path = locate(LocalTool::Splash, &home).ok_or("Splash CLI is not installed")?;
+    let mut cmd = Command::new(&path);
+    cmd.arg("serve").arg("--model").arg(trimmed);
+    if let Some(p) = port {
+        cmd.arg("--port").arg(p.to_string());
+    }
+    cmd.env("PATH", installer_path(&home))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    log::info!("local tools: starting splash serve for {trimmed}");
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not start splash serve: {e}"))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
     Ok(())
 }
 

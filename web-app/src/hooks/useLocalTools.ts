@@ -4,8 +4,8 @@ import { listen } from '@tauri-apps/api/event'
 import { useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 
 /** Tools Jane can detect and install; mirrors `core::local_tools::LocalTool`. */
-export type LocalToolId = 'ollama' | 'lmstudio' | 'hf'
-export const LOCAL_TOOL_IDS: LocalToolId[] = ['ollama', 'lmstudio', 'hf']
+export type LocalToolId = 'ollama' | 'lmstudio' | 'splash' | 'hf'
+export const LOCAL_TOOL_IDS: LocalToolId[] = ['ollama', 'lmstudio', 'splash', 'hf']
 
 export interface LocalToolStatus {
   id: LocalToolId
@@ -32,6 +32,7 @@ interface LocalToolsState {
   detect: () => Promise<void>
   install: (id: LocalToolId) => Promise<void>
   start: (id: Exclude<LocalToolId, 'hf'>) => Promise<void>
+  serveSplash: (model: string, port?: number) => Promise<void>
 }
 
 const LOG_LINES = 6
@@ -72,7 +73,7 @@ function ensureListener(): Promise<unknown> {
 }
 
 /** Waits until a just-started runtime answers its API, up to `ms`. */
-async function waitForRuntime(id: 'ollama' | 'lmstudio', ms = 30_000) {
+async function waitForRuntime(id: 'ollama' | 'lmstudio' | 'splash', ms = 30_000) {
   const until = Date.now() + ms
   while (Date.now() < until) {
     await useLocalRuntimes.getState().refresh(id)
@@ -145,6 +146,17 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
       await waitForRuntime(id, 20_000)
     } finally {
       startingTools.delete(id)
+    }
+  },
+
+  serveSplash: async (model, port) => {
+    if (startingTools.has('splash')) return
+    startingTools.add('splash')
+    try {
+      await invoke('serve_splash_model', { model, port: port ?? null })
+      await waitForRuntime('splash', 60_000)
+    } finally {
+      startingTools.delete('splash')
     }
   },
 }))

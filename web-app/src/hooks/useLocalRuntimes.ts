@@ -51,7 +51,7 @@ const emptyRuntime = (): RuntimeState => ({
 
 const controllers = new Map<string, AbortController>()
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const refreshSeq: Record<LocalRuntimeId, number> = { ollama: 0, lmstudio: 0 }
+const refreshSeq: Record<LocalRuntimeId, number> = { ollama: 0, lmstudio: 0, splash: 0 }
 
 function clearDismissTimer(key: string) {
   const t = dismissTimers.get(key)
@@ -101,11 +101,11 @@ function syncProviderModels(id: LocalRuntimeId, models: LocalRuntimeModel[]) {
 const FINISHED_JOB_MS = 2500
 
 export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
-  runtimes: { ollama: emptyRuntime(), lmstudio: emptyRuntime() },
+  runtimes: { ollama: emptyRuntime(), lmstudio: emptyRuntime(), splash: emptyRuntime() },
   jobs: {},
 
   refresh: async (id) => {
-    const ids: LocalRuntimeId[] = id ? [id] : ['ollama', 'lmstudio']
+    const ids: LocalRuntimeId[] = id ? [id] : ['ollama', 'lmstudio', 'splash']
     await Promise.all(
       ids.map(async (rid) => {
         const seq = ++refreshSeq[rid]
@@ -227,7 +227,7 @@ export function runtimeModelBytes(
   provider: string,
   modelId: string
 ): number | null {
-  if (provider !== 'ollama' && provider !== 'lmstudio') return null
+  if (provider !== 'ollama' && provider !== 'lmstudio' && provider !== 'splash') return null
   const model = useLocalRuntimes
     .getState()
     .runtimes[provider].models.find((m) => m.id === modelId)

@@ -1,5 +1,6 @@
 import { type UIMessage } from '@ai-sdk/react'
 import { OLLAMA_DEFAULT_CONTEXT, ollamaServedContext } from '@/lib/localRuntimes'
+import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import {
   convertToModelMessages,
@@ -293,9 +294,9 @@ export async function autoContextWindow(
       const live = await ollamaServedContext(modelId, runtimeHost('ollama'))
       return live ?? (configured || OLLAMA_DEFAULT_CONTEXT)
     }
-    if (providerId === 'lmstudio') {
+    if (providerId === 'lmstudio' || providerId === 'splash') {
       return (
-        useLocalRuntimes.getState().runtimes.lmstudio.models.find((m) => m.id === modelId)
+        useLocalRuntimes.getState().runtimes[providerId].models.find((m) => m.id === modelId)
           ?.contextLength ?? configured
       )
     }
@@ -1841,6 +1842,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       messageMetadata: ({ part }) => {
         const meta = stepMetadata.onPart(part)
         if (part.type === 'finish' && meta) {
+          if (effectiveProviderName === 'splash') {
+            const logprobs = useSplashLogprobs.getState().latest
+            if (logprobs.length > 0) {
+              ;(meta as Record<string, unknown>).logprobs = logprobs
+            }
+          }
           recordGeneration(effectiveProviderName, modelId, meta, async (id) => {
             const infos = await getServiceHub().models().fetchModels()
             const match = infos.find(

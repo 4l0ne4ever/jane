@@ -20,6 +20,11 @@ const TOOL_META: Record<LocalToolId, { name: string; logo: string; manualUrl: st
     logo: '/images/model-provider/lmstudio.svg',
     manualUrl: 'https://lmstudio.ai/docs/developer/core/headless_llmster',
   },
+  splash: {
+    name: 'Splash',
+    logo: '/images/model-provider/splash.svg',
+    manualUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases',
+  },
   hf: {
     name: 'Hugging Face CLI',
     logo: '/images/model-provider/huggingface.svg',
@@ -52,7 +57,7 @@ export function LocalToolsPanel({
 
   return (
     <ul className={cn('flex flex-col gap-2', className)} data-testid="local-tools">
-      {(only ? [only] : LOCAL_TOOL_IDS).map((id) => (
+      {(only ? [only] : LOCAL_TOOL_IDS.filter((id) => id !== 'splash' || IS_MACOS)).map((id) => (
         <ToolRow key={id} id={id} compact={compact} checking={detectedAt === null} />
       ))}
     </ul>

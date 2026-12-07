@@ -1,7 +1,7 @@
 import { useModelProvider } from '@/hooks/useModelProvider'
 
 /** Engines that run on this machine, listed first when picking a model. */
-export const LOCAL_ENGINE_PROVIDERS = ['llamacpp', 'mlx', 'ollama', 'lmstudio']
+export const LOCAL_ENGINE_PROVIDERS = ['llamacpp', 'mlx', 'ollama', 'lmstudio', 'splash']
 
 /** Whether the assistant's preferred model is still installed or configured. */
 export function preferredModelAvailable(assistant?: Pick<Assistant, 'preferred_model'>): boolean {

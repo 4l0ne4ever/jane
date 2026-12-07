@@ -55,8 +55,18 @@
     "notInstalled": "Not installed",
     "stoppedHelp": {
       "ollama": "Ollama is installed but not running. Start it to use and pull its models.",
-      "lmstudio": "The LM Studio CLI is installed but its server is not running. Start it to use its models."
+      "lmstudio": "The LM Studio CLI is installed but its server is not running. Start it to use its models.",
+      "splash": "Splash is installed but not running. Pick a model below to start `splash serve`, or open Splash.app."
     },
+    "splashServeHeading": "Start a model with Splash",
+    "splashServePlaceholder": "e.g. unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+    "splashServe": "Serve",
+    "splashServing": "Starting Splash…",
+    "splashStarted": "Started Splash for {{model}}.",
+    "splashReleaseMemory": "Release memory",
+    "splashMemoryReleased": "Released Splash model memory.",
+    "splashLogprobs": "Token logprobs",
+    "splashLogprobsDesc": "Request per-token probabilities from Splash and show a heatmap under replies.",
     "addModels": "Add models to a runtime",
     "externalHeading": "Other runtimes",
     "builtIn": "Built in",
@@ -76,8 +86,10 @@
     "hardware": "Scanning your hardware",
     "benchmark": "Measuring memory speed",
     "engine": "Starting the built-in engine (llama.cpp)",
+    "mlx": "Checking built-in MLX engine",
     "ollama": "Looking for Ollama",
     "lmstudio": "Looking for LM Studio",
+    "splash": "Looking for Splash",
     "found": "Found",
     "notFound": "Not found",
     "ready": "Ready",
@@ -230,11 +242,13 @@
     "short": {
       "ollama": "Runs models from the Ollama library",
       "lmstudio": "LM Studio without the desktop app (GGUF + MLX)",
+      "splash": "Apple Silicon engine with DFlash2 & token logprobs",
       "hf": "Downloads models from Hugging Face"
     },
     "desc": {
       "ollama": "Runs models on this computer and pulls them from the Ollama library.",
       "lmstudio": "The command-line LM Studio daemon (llmster): no desktop app, runs GGUF and, on Apple Silicon, MLX models.",
+      "splash": "Apple Silicon local inference engine (DFlash2 speculative decoding, Metal kernels, and token logprobs).",
       "hf": "The `hf` command: downloads models and signs in to Hugging Face for gated models."
     },
     "optional": "Optional",

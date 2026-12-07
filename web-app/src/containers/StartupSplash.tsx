@@ -5,23 +5,27 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useHardware } from '@/hooks/useHardware'
 import { hardwareFingerprint, useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { useModelProvider } from '@/hooks/useModelProvider'
 import { useServiceHub } from '@/hooks/useServiceHub'
 import { estimateBandwidth } from '@/lib/deviceProfile'
+import { isAppleSilicon } from '@/lib/modelCompatibility'
 
 type StepState = 'pending' | 'running' | 'ok' | 'missing'
 
 interface Step {
-  key: 'hardware' | 'benchmark' | 'engine' | 'ollama' | 'lmstudio'
+  key: 'hardware' | 'benchmark' | 'engine' | 'mlx' | 'ollama' | 'lmstudio' | 'splash'
   state: StepState
   detail?: string
 }
 
-const INITIAL: Step[] = [
+const buildInitialSteps = (appleSilicon: boolean): Step[] => [
   { key: 'hardware', state: 'running' },
   { key: 'benchmark', state: 'pending' },
   { key: 'engine', state: 'pending' },
+  ...(appleSilicon ? [{ key: 'mlx' as const, state: 'pending' as const }] : []),
   { key: 'ollama', state: 'pending' },
   { key: 'lmstudio', state: 'pending' },
+  ...(appleSilicon ? [{ key: 'splash' as const, state: 'pending' as const }] : []),
 ]
 
 /** Shown once per launch; module scope survives route changes and remounts. */
@@ -58,7 +62,9 @@ export function StartupSplash() {
   const serviceHub = useServiceHub()
   const [visible, setVisible] = useState(!shownThisLaunch)
   const [leaving, setLeaving] = useState(false)
-  const [steps, setSteps] = useState<Step[]>(INITIAL)
+  const [steps, setSteps] = useState<Step[]>(() =>
+    buildInitialSteps(IS_MACOS || isAppleSilicon(useHardware.getState().hardwareData))
+  )
   const started = useRef(false)
   const cancelledRef = useRef(false)
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -151,16 +157,36 @@ export function StartupSplash() {
         detail: version ? `llama.cpp ${version.version} (${version.tag})` : undefined,
       })
 
-      // 4-5. External runtimes, probed together.
+      // 3b. Built-in MLX engine (Apple Silicon)
+      const appleSilicon = IS_MACOS || isAppleSilicon(useHardware.getState().hardwareData)
+      if (appleSilicon) {
+        patch('mlx', { state: 'running' })
+        const mlxProvider = useModelProvider.getState().getProviderByName('mlx')
+        const mlxModels = (mlxProvider?.models ?? []).filter((m) => !m.embedding)
+        patch('mlx', {
+          state: mlxProvider ? 'ok' : 'missing',
+          detail: mlxProvider ? `${mlxModels.length} models` : undefined,
+        })
+      }
+
+      // 4-6. External runtimes, probed together.
       patch('ollama', { state: 'running' })
       patch('lmstudio', { state: 'running' })
+      if (appleSilicon) patch('splash', { state: 'running' })
       await useLocalRuntimes.getState().refresh()
       if (cancelledRef.current) return
       const rt = useLocalRuntimes.getState().runtimes
-      for (const id of ['ollama', 'lmstudio'] as const) {
+      const externalIds = appleSilicon
+        ? (['ollama', 'lmstudio', 'splash'] as const)
+        : (['ollama', 'lmstudio'] as const)
+      for (const id of externalIds) {
         patch(id, {
           state: rt[id].running ? 'ok' : 'missing',
-          detail: rt[id].running ? `${rt[id].models.length} models` : undefined,
+          detail: rt[id].running
+            ? [rt[id].version ? `v${rt[id].version}` : null, `${rt[id].models.length} models`]
+                .filter(Boolean)
+                .join(' · ')
+            : undefined,
         })
       }
 

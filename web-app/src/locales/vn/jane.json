@@ -55,8 +55,18 @@
     "notInstalled": "Chưa cài",
     "stoppedHelp": {
       "ollama": "Ollama đã cài nhưng chưa chạy. Bấm Khởi động để dùng và tải model.",
-      "lmstudio": "LM Studio CLI đã cài nhưng server chưa chạy. Bấm Khởi động để dùng model."
+      "lmstudio": "LM Studio CLI đã cài nhưng server chưa chạy. Bấm Khởi động để dùng model.",
+      "splash": "Splash đã cài nhưng chưa chạy. Chọn model bên dưới để chạy `splash serve`, hoặc mở Splash.app."
     },
+    "splashServeHeading": "Khởi chạy model với Splash",
+    "splashServePlaceholder": "vd: unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+    "splashServe": "Chạy model",
+    "splashServing": "Đang khởi động Splash…",
+    "splashStarted": "Đã khởi động Splash cho {{model}}.",
+    "splashReleaseMemory": "Giải phóng RAM",
+    "splashMemoryReleased": "Đã giải phóng bộ nhớ model trên Splash.",
+    "splashLogprobs": "Token logprobs",
+    "splashLogprobsDesc": "Lấy xác suất từng token từ Splash và hiển thị heatmap ngay dưới câu trả lời.",
     "addModels": "Thêm model vào runtime",
     "externalHeading": "Runtime khác",
     "builtIn": "Tích hợp",
@@ -76,8 +86,10 @@
     "hardware": "Quét phần cứng",
     "benchmark": "Đo tốc độ bộ nhớ",
     "engine": "Khởi động engine tích hợp (llama.cpp)",
+    "mlx": "Kiểm tra engine MLX tích hợp",
     "ollama": "Tìm Ollama",
     "lmstudio": "Tìm LM Studio",
+    "splash": "Tìm Splash",
     "found": "Đã thấy",
     "notFound": "Không thấy",
     "ready": "Sẵn sàng",
@@ -230,11 +242,13 @@
     "short": {
       "ollama": "Chạy model từ thư viện Ollama",
       "lmstudio": "LM Studio không cần app desktop (GGUF + MLX)",
+      "splash": "Engine Apple Silicon có DFlash2 & token logprobs",
       "hf": "Tải model từ Hugging Face"
     },
     "desc": {
       "ollama": "Chạy model ngay trên máy, tải model từ thư viện Ollama.",
       "lmstudio": "Bản dòng lệnh của LM Studio (llmster): không cần app desktop, chạy model GGUF và MLX (trên chip Apple).",
+      "splash": "Engine chạy local cho Apple Silicon (DFlash2 speculative decoding, Metal kernels và token logprobs).",
       "hf": "Lệnh `hf`: tải model và đăng nhập Hugging Face để tải model có giới hạn truy cập."
     },
     "optional": "Tuỳ chọn",

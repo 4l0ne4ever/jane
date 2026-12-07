@@ -26,16 +26,23 @@ use std::sync::OnceLock;
 pub enum LocalTool {
     Ollama,
     Lmstudio,
+    Splash,
     Hf,
 }
 
 impl LocalTool {
-    pub const ALL: [LocalTool; 3] = [LocalTool::Ollama, LocalTool::Lmstudio, LocalTool::Hf];
+    pub const ALL: [LocalTool; 4] = [
+        LocalTool::Ollama,
+        LocalTool::Lmstudio,
+        LocalTool::Splash,
+        LocalTool::Hf,
+    ];
 
     fn exe_name(self) -> &'static str {
         match self {
             LocalTool::Ollama => "ollama",
             LocalTool::Lmstudio => "lms",
+            LocalTool::Splash => "splash",
             LocalTool::Hf => "hf",
         }
     }
@@ -44,6 +51,7 @@ impl LocalTool {
         match self {
             LocalTool::Ollama => &["--version"],
             LocalTool::Lmstudio => &["version"],
+            LocalTool::Splash => &["--version"],
             LocalTool::Hf => &["version"],
         }
     }
@@ -110,6 +118,17 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
                 }
             }
         }
+        LocalTool::Splash => {
+            if cfg!(target_os = "macos") {
+                out.push(PathBuf::from("/opt/homebrew/bin/splash"));
+                out.push(PathBuf::from("/usr/local/bin/splash"));
+                out.push(home.join(".local").join("bin").join("splash"));
+                out.push(PathBuf::from("/Applications/Splash.app/Contents/Resources/splash"));
+                out.push(PathBuf::from("/Applications/Splash.app/Contents/MacOS/Splash"));
+                out.push(home.join("Applications/Splash.app/Contents/Resources/splash"));
+                out.push(home.join("Applications/Splash.app/Contents/MacOS/Splash"));
+            }
+        }
         LocalTool::Hf => {
             out.push(home.join(".local").join("bin").join(&exe));
             if cfg!(windows) {
@@ -155,6 +174,8 @@ pub(crate) fn can_install(tool: LocalTool) -> bool {
     match tool {
         // The Linux script needs root; without pkexec there is no GUI prompt.
         LocalTool::Ollama if cfg!(target_os = "linux") => search_path("pkexec").is_some(),
+        // Splash is Apple Silicon macOS only.
+        LocalTool::Splash => cfg!(all(target_os = "macos", target_arch = "aarch64")),
         _ => true,
     }
 }

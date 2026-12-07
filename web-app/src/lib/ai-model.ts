@@ -2,6 +2,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import type { LanguageModel } from 'ai'
 import { getProviderApiType } from '@/lib/providerCaps'
+import { useSplashLogprobs, type TokenLogprob } from '@/hooks/useSplashLogprobs'
 
 /**
  * Llama.cpp timings structure from the response
@@ -63,6 +64,48 @@ const llamaCppMetadataExtractor = {
   },
 }
 
+interface SplashLogprobsChunk {
+  choices?: Array<{
+    logprobs?: {
+      content?: TokenLogprob[] | null
+    } | null
+  }>
+}
+
+function extractSplashTokens(chunk: unknown): TokenLogprob[] {
+  const c = chunk as SplashLogprobsChunk | null | undefined
+  const items = c?.choices?.[0]?.logprobs?.content
+  if (!Array.isArray(items)) return []
+  return items.filter(
+    (t): t is TokenLogprob =>
+      t != null && typeof t.token === 'string' && typeof t.logprob === 'number'
+  )
+}
+
+const splashMetadataExtractor = {
+  extractMetadata: async ({ parsedBody }: { parsedBody: unknown }) => {
+    const tokens = extractSplashTokens(parsedBody)
+    if (tokens.length > 0) {
+      useSplashLogprobs.getState().appendTokens(tokens)
+      return { splash: { logprobsCount: tokens.length } }
+    }
+    return undefined
+  },
+  createStreamExtractor: () => {
+    let count = 0
+    return {
+      processChunk: (parsedChunk: unknown) => {
+        const tokens = extractSplashTokens(parsedChunk)
+        if (tokens.length > 0) {
+          count += tokens.length
+          useSplashLogprobs.getState().appendTokens(tokens)
+        }
+      },
+      buildMetadata: () => (count > 0 ? { splash: { logprobsCount: count } } : undefined),
+    }
+  },
+}
+
 /**
  * Creates a LanguageModel instance for the AI SDK based on the provider configuration.
  * This allows using Jan's model providers with the AI SDK's useChat hook.
@@ -116,6 +159,37 @@ export function createLanguageModel(
       headers: Object.keys(headers).length > 0 ? headers : undefined,
     })
     return anthropic(modelId)
+  }
+
+  // Splash (Apple Silicon local engine with token logprobs): inject
+  // `logprobs` + `top_logprobs` when the user enabled Token Logprobs.
+  if (provider.provider === 'splash') {
+    const splashFetch: typeof fetch = async (input, init) => {
+      const { enabled, topLogprobs, startStream } = useSplashLogprobs.getState()
+      if (enabled && init?.body && typeof init.body === 'string') {
+        try {
+          const parsed = JSON.parse(init.body) as Record<string, unknown>
+          parsed.logprobs = true
+          if (topLogprobs > 0) parsed.top_logprobs = topLogprobs
+          startStream()
+          return fetch(input, { ...init, body: JSON.stringify(parsed) })
+        } catch {
+          // Non-JSON body; forward unchanged.
+        }
+      }
+      return fetch(input, init)
+    }
+    const splashProvider = createOpenAICompatible({
+      name: 'splash',
+      apiKey: provider.api_key ?? '',
+      baseURL: provider.base_url ?? 'http://127.0.0.1:8000/v1',
+      headers: { Origin: 'tauri://localhost' },
+      fetch: splashFetch,
+      includeUsage: true,
+    })
+    return splashProvider.languageModel(modelId, {
+      metadataExtractor: splashMetadataExtractor,
+    })
   }
 
   // For remote providers, use the configured base_url and api_key

@@ -163,6 +163,8 @@ export function getProviderLogo(provider: string) {
       return '/images/model-provider/ollama.svg'
     case 'lmstudio':
       return '/images/model-provider/lmstudio.svg'
+    case 'splash':
+      return '/images/model-provider/splash.svg'
     default:
       return undefined
   }
@@ -203,6 +205,8 @@ export const getProviderTitle = (
       return 'Ollama'
     case 'lmstudio':
       return 'LM Studio'
+    case 'splash':
+      return 'Splash'
     default:
       return provider.charAt(0).toUpperCase() + provider.slice(1)
   }

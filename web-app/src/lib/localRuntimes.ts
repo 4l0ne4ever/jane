@@ -11,7 +11,7 @@
 import { fetch as fetchTauri } from '@tauri-apps/plugin-http'
 import { archFromHeader, type GgufArch } from '@/lib/ggufMetadata'
 
-export type LocalRuntimeId = 'ollama' | 'lmstudio'
+export type LocalRuntimeId = 'ollama' | 'lmstudio' | 'splash'
 
 export interface LocalRuntimeInfo {
   id: LocalRuntimeId
@@ -33,6 +33,12 @@ export const LOCAL_RUNTIMES: Record<LocalRuntimeId, LocalRuntimeInfo> = {
     name: 'LM Studio',
     defaultHost: 'http://localhost:1234',
     installUrl: 'https://lmstudio.ai/download',
+  },
+  splash: {
+    id: 'splash',
+    name: 'Splash',
+    defaultHost: 'http://127.0.0.1:8000',
+    installUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases',
   },
 }
 
@@ -238,12 +244,79 @@ async function probeLmStudio(host: string): Promise<RuntimeProbe> {
   }
 }
 
+interface SplashModelEntry {
+  id: string
+  context_length?: number
+  max_context_length?: number
+  context_window?: number
+  input_modalities?: string[]
+  reasoning_efforts?: string[]
+}
+
+async function probeSplash(host: string): Promise<RuntimeProbe> {
+  const [modelsRes, statusRes] = await Promise.all([
+    localFetch(`${host}/v1/models`),
+    localFetch(`${host}/status`).catch(() => null),
+  ])
+  if (!modelsRes.ok) throw new Error(`HTTP ${modelsRes.status}`)
+  const data = (await modelsRes.json()) as { data?: SplashModelEntry[] }
+  let version: string | undefined
+  if (statusRes?.ok) {
+    const st = (await statusRes.json().catch(() => null)) as { version?: string } | null
+    if (typeof st?.version === 'string') version = st.version
+  }
+  const models = (data.data ?? []).map<LocalRuntimeModel>((m) => {
+    const caps = new Set(['completion', 'tools'])
+    if (m.input_modalities?.some((mod) => /image|vision/i.test(mod))) {
+      caps.add('vision')
+    }
+    if ((m.reasoning_efforts?.length ?? 0) > 0 || /qwen|flint|inkling|r1|think/i.test(m.id)) {
+      caps.add('reasoning')
+    }
+    return {
+      id: m.id,
+      displayName: m.id,
+      sizeBytes: null,
+      loaded: true,
+      embedding: /embed/i.test(m.id),
+      capabilities: [...caps],
+      contextLength: m.context_length ?? m.max_context_length ?? m.context_window ?? undefined,
+    }
+  })
+  return { running: true, version, models }
+}
+
+/** Releases Splash's loaded weights & prefix cache back to macOS unified memory. */
+export async function releaseSplashMemory(
+  host = LOCAL_RUNTIMES.splash.defaultHost
+): Promise<void> {
+  const res = await localFetch(`${host}/v1/memory/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }, 10_000)
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(text || `Splash refused memory release (HTTP ${res.status})`)
+  }
+}
+
+export const SPLASH_SUGGESTIONS = [
+  { model: 'unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M', note: 'MoE 35B-A3B · 24 GB+ Mac' },
+  { model: 'unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M', note: 'Dense 27B · 24 GB+ Mac' },
+  { model: 'unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M', note: 'MoE 35B-A3B · DFlash2' },
+  { model: 'unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M', note: 'Reasoning · 24 GB+ Mac' },
+  { model: 'mlx-community/Qwen3.8-27B-4bit', note: 'MLX 4-bit' },
+]
+
 export async function probeRuntime(
   id: LocalRuntimeId,
   host = LOCAL_RUNTIMES[id].defaultHost
 ): Promise<RuntimeProbe> {
   try {
-    return id === 'ollama' ? await probeOllama(host) : await probeLmStudio(host)
+    if (id === 'ollama') return await probeOllama(host)
+    if (id === 'splash') return await probeSplash(host)
+    return await probeLmStudio(host)
   } catch (error) {
     return { running: false, models: [], error: errorMessage(error) }
   }
@@ -548,7 +621,7 @@ export const OLLAMA_SUGGESTIONS = [
 
 /** Providers backed by a local runtime: usable without an API key. */
 export function isLocalRuntimeProvider(provider: string): boolean {
-  return provider === 'ollama' || provider === 'lmstudio'
+  return provider === 'ollama' || provider === 'lmstudio' || provider === 'splash'
 }
 
 /** Removes a pulled model from Ollama (`ollama rm`). */

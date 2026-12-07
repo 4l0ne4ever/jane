@@ -22,14 +22,18 @@ import { openExternalUrl } from '@/lib/externalLink'
 import {
   LOCAL_RUNTIMES,
   OLLAMA_SUGGESTIONS,
+  SPLASH_SUGGESTIONS,
   fetchOllamaArch,
   hfPullName,
   listGgufFiles,
+  releaseSplashMemory,
   searchHuggingFace,
   type HfGgufFile,
   type HfGgufRepo,
   type LocalRuntimeId,
 } from '@/lib/localRuntimes'
+import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
+import { Switch } from '@/components/ui/switch'
 import { useLocalRuntimes, type DownloadJob } from '@/hooks/useLocalRuntimes'
 import { useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useLiveResourcesPolling, useLiveResourcesStore } from '@/hooks/useLiveResources'
@@ -107,7 +111,7 @@ function LocalRuntimesPage() {
           <section className="flex flex-col gap-3">
             <SectionTitle>{t('jane:runtimes.externalHeading')}</SectionTitle>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-              {RUNTIME_IDS.map((id) => (
+              {[...RUNTIME_IDS, ...(appleSilicon || IS_MACOS ? (['splash'] as const) : [])].map((id) => (
                 <RuntimeCard key={id} id={id} />
               ))}
             </div>
@@ -225,8 +229,40 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   const job = useLocalTools((s) => s.installs[id])
   const install = useLocalTools((s) => s.install)
   const start = useLocalTools((s) => s.start)
+  const serveSplash = useLocalTools((s) => s.serveSplash)
+  const logprobsEnabled = useSplashLogprobs((s) => s.enabled)
+  const setLogprobsEnabled = useSplashLogprobs((s) => s.setEnabled)
   const [starting, setStarting] = useState(false)
+  const [releasing, setReleasing] = useState(false)
+  const [splashModel, setSplashModel] = useState('')
   const [showAllModels, setShowAllModels] = useState(false)
+
+  const onReleaseMemory = async () => {
+    setReleasing(true)
+    try {
+      await releaseSplashMemory(runtimeHost('splash'))
+      toast.success(t('jane:runtimes.splashMemoryReleased'))
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setReleasing(false)
+    }
+  }
+
+  const onServeSplash = async (model: string) => {
+    const trimmed = model.trim()
+    if (!trimmed) return
+    setStarting(true)
+    try {
+      await serveSplash(trimmed)
+      toast.success(t('jane:runtimes.splashStarted', { model: trimmed }))
+      setSplashModel('')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setStarting(false)
+    }
+  }
 
   const checking = state.checkedAt === null
   const installed = state.running || Boolean(tool?.installed)
@@ -273,6 +309,19 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
             )}
           </div>
         </div>
+        {state.running && id === 'splash' && (
+          <div className="shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={releasing}
+              onClick={() => void onReleaseMemory()}
+            >
+              {releasing && <Loader className="size-3.5 animate-spin" />}
+              {t('jane:runtimes.splashReleaseMemory')}
+            </Button>
+          </div>
+        )}
         {!checking && !state.running && (
           <div className="shrink-0">
             {installing ? (
@@ -316,6 +365,55 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
         <p className="text-sm text-muted-foreground">
           {installed ? t(`jane:runtimes.stoppedHelp.${id}`) : t(`jane:tools.desc.${id}`)}
         </p>
+      )}
+
+      {id === 'splash' && (
+        <div className="flex flex-col gap-3 border-t border-border/50 pt-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">{t('jane:runtimes.splashLogprobs')}</p>
+              <p className="text-xs text-muted-foreground">{t('jane:runtimes.splashLogprobsDesc')}</p>
+            </div>
+            <Switch checked={logprobsEnabled} onCheckedChange={setLogprobsEnabled} />
+          </div>
+          {installed && (
+            <div className="flex flex-col gap-2">
+              <p className="text-xs font-medium text-foreground">{t('jane:runtimes.splashServeHeading')}</p>
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void onServeSplash(splashModel)
+                }}
+              >
+                <Input
+                  value={splashModel}
+                  onChange={(e) => setSplashModel(e.target.value)}
+                  placeholder={t('jane:runtimes.splashServePlaceholder')}
+                  className="h-8 text-xs font-mono"
+                />
+                <Button size="sm" type="submit" disabled={starting || !splashModel.trim()}>
+                  {starting ? <Loader className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                  {t('jane:runtimes.splashServe')}
+                </Button>
+              </form>
+              <div className="flex flex-wrap gap-1.5">
+                {SPLASH_SUGGESTIONS.map((s) => (
+                  <button
+                    key={s.model}
+                    type="button"
+                    disabled={starting}
+                    onClick={() => void onServeSplash(s.model)}
+                    title={s.note}
+                    className="rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 text-[11px] font-mono text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  >
+                    {s.model.split('/').pop()}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {state.running && (
