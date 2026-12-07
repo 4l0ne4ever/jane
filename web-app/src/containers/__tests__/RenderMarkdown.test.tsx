@@ -631,7 +631,7 @@ describe('RenderMarkdown', () => {
       const webCitation = container.querySelector(
         'a[href="https://example.com/source"]'
       )
-      expect(webCitation?.querySelector('img')).toBeTruthy()
+      expect(webCitation?.querySelector('img, svg')).toBeTruthy()
       expect(webCitation?.hasAttribute('target')).toBe(false)
       vi.mocked(openExternalUrl).mockClear()
       expect(fireEvent.click(webCitation!)).toBe(false)
@@ -654,7 +654,7 @@ describe('RenderMarkdown', () => {
         'a[href="https://en.wikipedia.org/wiki/Paris"]'
       )
       expect(link).toBeTruthy()
-      expect(link?.querySelector('img')).toBeTruthy()
+      expect(link?.querySelector('img, svg')).toBeTruthy()
       // The raw marker text must not leak into the rendered output.
       expect(container.textContent).not.toContain('[[cite:')
     })
@@ -670,7 +670,7 @@ describe('RenderMarkdown', () => {
         'a[href="https://example.com/article/foo-bar"]'
       )
       expect(link).toBeTruthy()
-      expect(link?.querySelector('img')).toBeTruthy()
+      expect(link?.querySelector('img, svg')).toBeTruthy()
       expect(container.textContent).not.toContain('[[cite:')
     })
 

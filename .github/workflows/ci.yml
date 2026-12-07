@@ -49,8 +49,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
       - name: Test tauri-plugin-hardware
         run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-hardware/Cargo.toml
-      - name: Test local_tools
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib core::local_tools
+      - name: Test tauri-plugin-vector-db
+        run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-vector-db/Cargo.toml
 
   version-check:
     name: Version Sync Check

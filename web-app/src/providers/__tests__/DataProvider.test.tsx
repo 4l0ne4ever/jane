@@ -497,6 +497,7 @@ describe('DataProvider', () => {
 
   it('defers initial update check off mount and schedules periodic checks outside dev', async () => {
     vi.useFakeTimers()
+    vi.stubGlobal('AUTO_UPDATER_DISABLED', false)
     h.isDev.mockReturnValue(false)
     render(<DataProvider />)
     // Initial check is deferred to idle (setTimeout fallback in jsdom), not on mount
@@ -509,6 +510,7 @@ describe('DataProvider', () => {
       vi.advanceTimersByTime(60_000)
     })
     expect(h.checkForUpdate).toHaveBeenCalledTimes(2)
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
