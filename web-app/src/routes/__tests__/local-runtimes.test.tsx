@@ -19,7 +19,11 @@ vi.mock('@/containers/HeaderPage', () => ({ default: ({ children }: any) => <div
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => h.invoke(...a) }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: () => Promise.resolve(() => {}) }))
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: (...a: unknown[]) => h.fetch(...a) }))
-vi.mock('@/hooks/useLiveResources', () => ({ useLiveResources: () => ({ availableRam: null }) }))
+vi.mock('@/hooks/useLiveResources', () => ({
+  useLiveResources: () => ({ availableRam: null }),
+  useLiveResourcesPolling: () => {},
+  useLiveResourcesStore: (sel: any) => sel({ availableRam: null }),
+}))
 vi.mock('@/hooks/useDeviceProfile', () => ({
   useDeviceProfile: (sel: any) => sel({ ensureBenchmark: () => {} }),
 }))

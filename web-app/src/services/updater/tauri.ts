@@ -6,6 +6,7 @@
  */
 
 import { check, Update } from '@tauri-apps/plugin-updater'
+import { invoke } from '@tauri-apps/api/core'
 import type { UpdateInfo, UpdateProgressEvent } from './types'
 import { DefaultUpdaterService } from './default'
 

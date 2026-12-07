@@ -49,7 +49,7 @@ export function parseParams(name: string): ModelParams | null {
   const moe = name.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)B[-_]A(\d+(?:\.\d+)?)B(?=$|[-_.\s])/i)
   if (moe) return { total: num(moe[1]), active: num(moe[2]) }
   const mxn = name.match(/(?:^|[-_.\s])(\d+)x(\d+(?:\.\d+)?)B(?=$|[-_.\s])/i)
-  if (mxn) return { total: num(mxn[1]) * num(mxn[2]), active: num(mxn[2]) * 2 }
+  if (mxn) return { total: num(mxn[1]) * num(mxn[2]) }
   const dense = name.match(/(?:^|[-_.\s])[Ee]?(\d+(?:\.\d+)?)[Bb](?=$|[-_.\s])/)
   if (dense) return { total: num(dense[1]) }
   const millions = name.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)[Mm](?=$|[-_.\s])/)
@@ -106,7 +106,10 @@ export function deriveModelTags(model: CatalogModel): ModelTags {
     caps.add('long-context')
   if (has(/multilingual|\b\d{2,3}\+? languages\b/i, desc)) caps.add('multilingual')
   if (params && (params.active ?? params.total) <= 4) caps.add('small')
-  if (params?.active || has(/\bmoe\b|mixture[- ]of[- ]experts|\(\d+(\.\d+)?B activ/i, desc, name))
+  if (
+    params?.active ||
+    has(/\bmoe\b|mixture[- ]of[- ]experts|\(\d+(\.\d+)?B activ|(?:^|[-_.\s])\d+x\d+(?:\.\d+)?B(?=$|[-_.\s])/i, desc, name)
+  )
     caps.add('moe')
   if (has(/uncensored|abliterat|heretic/i, name, desc)) caps.add('uncensored')
 

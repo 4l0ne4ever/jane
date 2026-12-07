@@ -56,6 +56,7 @@ describe('useLocalTools', () => {
     )
     const done = useLocalTools.getState().install('hf')
     await Promise.resolve()
+    await Promise.resolve()
     emit({ id: 'hf', line: 'Resolved 12 packages' })
     emit({ id: 'hf', line: '##   10.0%' })
     emit({ id: 'hf', line: '###### 60.0%' })

@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
       - name: Build workspace dependencies
-        run: yarn build:core && yarn build:extensions
+        run: yarn build:tauri:plugin:api && yarn build:core && yarn build:extensions
       - name: Lint web-app
         run: yarn lint
       - name: Run Vitest suite

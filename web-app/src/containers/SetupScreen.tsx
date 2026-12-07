@@ -421,19 +421,20 @@ function SetupScreen() {
   const startDownload = useCallback(
     (option: SetupModelOption) => {
       addLocalDownloadingModel(option.modelId)
-      void serviceHub
-        .models()
-        .pullModelWithMetadata(
-          option.modelId,
-          option.path,
-          option.mmprojPath,
-          huggingfaceToken,
-          true
-        )
-        .catch((error) => {
-          console.error('[SetupScreen] Failed to start download:', error)
-          toast.error(error instanceof Error ? error.message : String(error))
-        })
+      void Promise.resolve(
+        serviceHub
+          .models()
+          .pullModelWithMetadata(
+            option.modelId,
+            option.path,
+            option.mmprojPath,
+            huggingfaceToken,
+            true
+          )
+      ).catch((error) => {
+        console.error('[SetupScreen] Failed to start download:', error)
+        toast.error(error instanceof Error ? error.message : String(error))
+      })
     },
     [addLocalDownloadingModel, serviceHub, huggingfaceToken]
   )
