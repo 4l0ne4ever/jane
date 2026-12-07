@@ -1,9 +1,23 @@
 import { Input } from '@/components/ui/input'
 import { useLocalApiServer } from '@/hooks/useLocalApiServer'
 import { useState, useEffect, useCallback } from 'react'
-import { Eye, EyeOff, Copy, CopyCheck } from 'lucide-react'
+import { Eye, EyeOff, Copy, CopyCheck, RefreshCw } from 'lucide-react'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { cn } from '@/lib/utils'
+
+/** Generates a random `sk-jane-<32 hex>` API key for LAN / local auth. */
+export function generateLocalApiKey(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `sk-jane-${hex}`
+}
 
 interface ApiKeyInputProps {
   showError?: boolean
@@ -22,6 +36,11 @@ export function ApiKeyInput({
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const { t } = useTranslation()
+
+  // Keep input in sync when the key is updated externally (e.g. auto-generated for LAN).
+  useEffect(() => {
+    setInputValue(apiKey.toString())
+  }, [apiKey])
 
   const validateApiKey = useCallback(
     (value: string) => {
@@ -55,16 +74,26 @@ export function ApiKeyInput({
   }
 
   const handleBlur = () => {
-    setApiKey(inputValue)
+    setApiKey(inputValue.trim())
     // Validate on blur if showError is true
     if (showError) {
       validateApiKey(inputValue)
     }
   }
 
+  const handleGenerate = () => {
+    if (isServerRunning) return
+    const generated = generateLocalApiKey()
+    setInputValue(generated)
+    setApiKey(generated)
+    setShowPassword(true)
+    setError('')
+    onValidationChange?.(true)
+  }
+
   const handleCopy = () => {
     if (!inputValue) return
-    navigator.clipboard.writeText(inputValue)
+    void navigator.clipboard?.writeText(inputValue)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -78,15 +107,26 @@ export function ApiKeyInput({
         value={inputValue}
         onChange={handleChange}
         onBlur={handleBlur}
+        disabled={isServerRunning}
         className={cn(
-          'w-full text-sm pr-16',
+          'w-full text-sm font-mono pr-24',
           hasError &&
             'border border-destructive focus:border-destructive focus:ring-destructive',
-          isServerRunning && 'opacity-50 pointer-events-none'
+          isServerRunning && 'opacity-50'
         )}
         placeholder={t('common:enterApiKey')}
       />
       <div className="absolute right-2 top-1/2 transform -translate-y-1/2 flex items-center gap-1">
+        <button
+          onClick={handleGenerate}
+          disabled={isServerRunning}
+          title={t('settings:localApiServer.generateApiKey')}
+          aria-label={t('settings:localApiServer.generateApiKey')}
+          className="p-1 rounded hover:bg-secondary/50 text-muted-foreground disabled:opacity-40 disabled:pointer-events-none"
+          type="button"
+        >
+          <RefreshCw size={15} />
+        </button>
         <button
           onClick={() => setShowPassword(!showPassword)}
           className="p-1 rounded hover:bg-secondary/50 text-muted-foreground"

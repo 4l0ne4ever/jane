@@ -928,13 +928,26 @@ async fn proxy_request(
     }
 
     if !is_whitelisted_path && !config.proxy_api_key.is_empty() {
+        let matches_key = |candidate: &str| -> bool {
+            let a = candidate.as_bytes();
+            let b = config.proxy_api_key.as_bytes();
+            if a.len() != b.len() {
+                return false;
+            }
+            let mut diff = 0u8;
+            for (x, y) in a.iter().zip(b.iter()) {
+                diff |= x ^ y;
+            }
+            diff == 0
+        };
+
         // Check Authorization header (Bearer token)
         let auth_valid = parts
             .headers
             .get(hyper::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|auth_str| auth_str.strip_prefix("Bearer "))
-            .map(|token| token == config.proxy_api_key)
+            .map(matches_key)
             .unwrap_or(false);
 
         // Check X-Api-Key header
@@ -942,7 +955,7 @@ async fn proxy_request(
             .headers
             .get("X-Api-Key")
             .and_then(|v| v.to_str().ok())
-            .map(|key| key == config.proxy_api_key)
+            .map(matches_key)
             .unwrap_or(false);
 
         if !auth_valid && !api_key_valid {

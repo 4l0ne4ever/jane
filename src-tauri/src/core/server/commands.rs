@@ -122,3 +122,19 @@ pub async fn get_server_status(state: State<'_, AppState>) -> Result<bool, Strin
 
     Ok(proxy::is_server_running(server_handle).await)
 }
+
+/// Returns this machine's primary non-loopback IPv4 LAN address (e.g.
+/// `192.168.1.42`) by asking the OS routing table which local interface would
+/// reach a public address. No UDP packets are sent on the wire.
+#[tauri::command]
+pub fn get_lan_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("1.1.1.1:80").ok()?;
+    let addr = socket.local_addr().ok()?;
+    match addr.ip() {
+        std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => {
+            Some(v4.to_string())
+        }
+        _ => None,
+    }
+}
