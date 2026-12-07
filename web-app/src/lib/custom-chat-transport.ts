@@ -1845,7 +1845,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
           if (effectiveProviderName === 'splash') {
             const logprobs = useSplashLogprobs.getState().latest
             if (logprobs.length > 0) {
-              ;(meta as Record<string, unknown>).logprobs = logprobs
+              Object.assign(meta, { logprobs })
             }
           }
           recordGeneration(effectiveProviderName, modelId, meta, async (id) => {

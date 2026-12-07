@@ -56,5 +56,9 @@ rm -f $APP_IMAGE
 # final AppImage whenever the Tauri signing key is configured.
 if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
     rm -f "${APP_IMAGE}.sig"
-    yarn tauri signer sign "$APP_IMAGE"
+    if [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+        yarn tauri signer sign -k "$TAURI_SIGNING_PRIVATE_KEY" -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$APP_IMAGE"
+    else
+        yarn tauri signer sign -k "$TAURI_SIGNING_PRIVATE_KEY" "$APP_IMAGE"
+    fi
 fi
