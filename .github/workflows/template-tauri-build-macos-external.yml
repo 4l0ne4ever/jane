@@ -30,6 +30,16 @@ on:
         description: >
           JAN_ENGINE_VARIANT for the bundled jan-llama-worker. Metal is the only
           backend worth shipping on macOS.
+      disable_updater:
+        required: false
+        type: boolean
+        default: false
+        description: 'If true, disables auto-updater artifacts and in-app update checks'
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
 jobs:
   build-macos-external:
     runs-on: ${{ inputs.runner }}
@@ -55,32 +65,30 @@ jobs:
 
       - name: Install ctoml
         run: |
-          cargo install ctoml
+          cargo install --locked ctoml
 
       - name: Set up Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+        run: |
+          if [ -d /Applications/Xcode_26.2.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          else
+            xcode-select -p
+          fi
 
       - name: Update app version
         run: |
           echo "Version: ${{ inputs.new_version }}"
-          jq '.bundle.createUpdaterArtifacts = false' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          CREATE_UPDATER=$([ "${{ inputs.disable_updater }}" = "true" ] && echo false || echo true)
+          jq --argjson v "$CREATE_UPDATER" '.bundle.createUpdaterArtifacts = $v' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
           mv /tmp/tauri.conf.json ./src-tauri/tauri.conf.json
 
           # Every version-bearing manifest, the jan CLI's included, in one place.
           bash .github/scripts/stamp-version.sh "${{ inputs.new_version }}"
 
-          ctoml ./src-tauri/Cargo.toml dependencies.tauri.features[] "devtools"
-
           if [ "${{ inputs.channel }}" != "stable" ]; then
-            if [[ "${{ inputs.channel }}" == "nightly" ]]; then
-              jq '.plugins.updater.endpoints = ["https://apps-nightly.jan.ai/update-check", "https://delta.jan.ai/${{ inputs.channel }}/latest.json"]' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
-            else
-              jq '.plugins.updater.endpoints = ["https://delta.jan.ai/${{ inputs.channel }}/latest.json"]' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
-            fi
-            mv /tmp/tauri.conf.json ./src-tauri/tauri.conf.json
             chmod +x .github/scripts/rename-tauri-app.sh
             .github/scripts/rename-tauri-app.sh ./src-tauri/tauri.conf.json ${{ inputs.channel }}
-            ctoml ./src-tauri/Cargo.toml package.name "Jan-${{ inputs.channel }}"
+            ctoml ./src-tauri/Cargo.toml package.name "Jane-${{ inputs.channel }}"
             ctoml ./src-tauri/Cargo.toml dependencies.tauri.features[] "devtools"
             chmod +x .github/scripts/rename-workspace.sh
             .github/scripts/rename-workspace.sh ./package.json ${{ inputs.channel }}
@@ -135,6 +143,9 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=4196"
           APP_PATH: '.'
+          AUTO_UPDATER_DISABLED: ${{ inputs.disable_updater && 'true' || 'false' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # The bundle is universal but the engine build is host-arch, so name the
       # slice that is actually covered instead of shipping the gap silently.
@@ -158,6 +169,8 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: jan-${{ inputs.channel }}-mac-universal-${{ inputs.new_version }}.dmg
+          name: jane-${{ inputs.channel }}-mac-universal-${{ inputs.new_version }}
           path: |
             ./src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            ./src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            ./src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig

@@ -48,10 +48,12 @@ const num = (s: string) => parseFloat(s)
 export function parseParams(name: string): ModelParams | null {
   const moe = name.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)B[-_]A(\d+(?:\.\d+)?)B(?=$|[-_.\s])/i)
   if (moe) return { total: num(moe[1]), active: num(moe[2]) }
+  const mxn = name.match(/(?:^|[-_.\s])(\d+)x(\d+(?:\.\d+)?)B(?=$|[-_.\s])/i)
+  if (mxn) return { total: num(mxn[1]) * num(mxn[2]), active: num(mxn[2]) * 2 }
   const dense = name.match(/(?:^|[-_.\s])[Ee]?(\d+(?:\.\d+)?)[Bb](?=$|[-_.\s])/)
   if (dense) return { total: num(dense[1]) }
-  const mxn = name.match(/(?:^|[-_.\s])(\d+)x(\d+(?:\.\d+)?)B(?=$|[-_.\s])/i)
-  if (mxn) return { total: num(mxn[1]) * num(mxn[2]) }
+  const millions = name.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)[Mm](?=$|[-_.\s])/)
+  if (millions) return { total: num(millions[1]) / 1000 }
   return null
 }
 

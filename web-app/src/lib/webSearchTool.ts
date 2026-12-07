@@ -48,13 +48,9 @@ export const WEB_FETCH_INPUT_SCHEMA = {
   required: ['url'],
 } as const
 
-function faviconFor(url: string): string | undefined {
-  try {
-    const host = new URL(url).hostname
-    return `https://www.google.com/s2/favicons?domain=${host}&sz=64`
-  } catch {
-    return undefined
-  }
+function faviconFor(_url: string): string | undefined {
+  // Avoid leaking visited/searched domains to third-party favicon services.
+  return undefined
 }
 
 type WebToolInput = { query?: unknown; count?: unknown; url?: unknown }

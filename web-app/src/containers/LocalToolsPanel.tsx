@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { useEffect, useState } from 'react'
 import { Check, Download, ExternalLink, Loader, Play, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -42,11 +43,12 @@ export function LocalToolsPanel({
   only?: LocalToolId
 }) {
   const detect = useLocalTools((s) => s.detect)
+  const detecting = useLocalTools((s) => s.detecting)
   const detectedAt = useLocalTools((s) => s.detectedAt)
 
   useEffect(() => {
-    void detect()
-  }, [detect])
+    if (!detecting && detectedAt === null) void detect()
+  }, [detect, detecting, detectedAt])
 
   return (
     <ul className={cn('flex flex-col gap-2', className)} data-testid="local-tools">
@@ -86,6 +88,8 @@ function ToolRow({
     setStarting(true)
     try {
       await start(id)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
     } finally {
       setStarting(false)
     }

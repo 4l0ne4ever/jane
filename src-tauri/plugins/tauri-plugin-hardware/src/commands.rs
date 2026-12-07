@@ -107,30 +107,74 @@ pub fn get_system_usage() -> SystemUsage {
 /// Free and total space of the volume holding `path` (the models folder, so a
 /// download can be checked against the disk it will land on).
 #[tauri::command]
-pub fn get_disk_space(path: String) -> Result<DiskSpace, String> {
-    disk_space_for(std::path::Path::new(&path))
+pub async fn get_disk_space(path: String) -> Result<DiskSpace, String> {
+    tauri::async_runtime::spawn_blocking(move || disk_space_for(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| format!("disk space probe failed: {e}"))?
+}
+
+/// Normalize a canonicalized path for mount-point prefix matching:
+/// - Strips Windows verbatim `\\?\` / `\\?\UNC\` prefixes returned by `std::fs::canonicalize`
+/// - Lowercases and normalizes `\` to `/` on Windows so `c:\...` matches `C:\`
+///   consistently on both Windows hosts and Unix unit tests.
+pub(crate) fn normalize_mount_comparable(path: &std::path::Path, windows: bool) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if windows {
+        let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            raw.into_owned()
+        };
+        std::path::PathBuf::from(stripped.to_ascii_lowercase().replace('\\', "/"))
+    } else {
+        path.to_path_buf()
+    }
+}
+
+pub(crate) fn path_is_on_mount(
+    target: &std::path::Path,
+    mount_point: &std::path::Path,
+    windows: bool,
+) -> bool {
+    let norm_target = normalize_mount_comparable(target, windows);
+    let norm_mount = normalize_mount_comparable(mount_point, windows);
+    norm_target.starts_with(&norm_mount)
 }
 
 pub(crate) fn disk_space_for(path: &std::path::Path) -> Result<DiskSpace, String> {
+    if path.as_os_str().is_empty() {
+        return Err("path must not be empty".to_string());
+    }
+    // Resolve relative paths against CWD before walking ancestors so
+    // `canonicalize` / mount-point matching always sees an absolute path.
+    let mut probe = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("failed to resolve current directory: {e}"))?
+            .join(path)
+    };
     // The folder may not exist yet on a fresh install; measure the nearest
     // existing ancestor, which is on the same volume.
-    let mut probe = path.to_path_buf();
     while !probe.exists() {
         if !probe.pop() {
             break;
         }
     }
     let target = std::fs::canonicalize(&probe).unwrap_or(probe);
+    let windows = cfg!(windows);
     let disks = sysinfo::Disks::new_with_refreshed_list();
     disks
         .list()
         .iter()
-        .filter(|d| target.starts_with(d.mount_point()))
+        .filter(|d| path_is_on_mount(&target, d.mount_point(), windows))
         .max_by_key(|d| d.mount_point().as_os_str().len())
         .map(|d| DiskSpace {
             mount_point: d.mount_point().to_string_lossy().into_owned(),
             available: d.available_space(),
             total: d.total_space(),
         })
-        .ok_or_else(|| format!("no volume found for {}", target.display()))
+        .ok_or_else(|| "no volume found for requested path".to_string())
 }

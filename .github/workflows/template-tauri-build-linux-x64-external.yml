@@ -36,6 +36,11 @@ on:
           JAN_ENGINE_VARIANT for the bundled jan-llama-worker: a `-` joined
           backend list, e.g. vulkan, cuda13-vulkan, rocm-vulkan. One CUDA major
           per bundle, so cuda12 and cuda13 are separate builds.
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
 jobs:
   build-linux-x64-external:
     runs-on: ${{ inputs.runner }}
@@ -76,7 +81,7 @@ jobs:
 
       - name: Install ctoml
         run: |
-          cargo install ctoml
+          cargo install --locked ctoml
 
       - name: Install Tauri dependencies
         run: |
@@ -95,7 +100,8 @@ jobs:
       - name: Update app version
         run: |
           echo "Version: ${{ inputs.new_version }}"
-          jq '.bundle.createUpdaterArtifacts = false' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+          CREATE_UPDATER=$([ "${{ inputs.disable_updater }}" = "true" ] && echo false || echo true)
+          jq --argjson v "$CREATE_UPDATER" '.bundle.createUpdaterArtifacts = $v' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
           mv /tmp/tauri.conf.json ./src-tauri/tauri.conf.json
           if [ "${{ inputs.channel }}" != "stable" ]; then
             jq '.bundle.linux.deb.files = {"usr/bin/bun": "resources/bin/bun"}' ./src-tauri/tauri.linux.conf.json > /tmp/tauri.linux.conf.json
@@ -105,18 +111,10 @@ jobs:
           # Every version-bearing manifest, the jan CLI's included, in one place.
           bash .github/scripts/stamp-version.sh "${{ inputs.new_version }}"
 
-          ctoml ./src-tauri/Cargo.toml dependencies.tauri.features[] "devtools"
-
           if [ "${{ inputs.channel }}" != "stable" ]; then
-            if [[ "${{ inputs.channel }}" == "nightly" ]]; then
-              jq '.plugins.updater.endpoints = ["https://apps-nightly.jan.ai/update-check", "https://delta.jan.ai/${{ inputs.channel }}/latest.json"]' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
-            else
-              jq '.plugins.updater.endpoints = ["https://delta.jan.ai/${{ inputs.channel }}/latest.json"]' ./src-tauri/tauri.conf.json > /tmp/tauri.conf.json
-            fi
-            mv /tmp/tauri.conf.json ./src-tauri/tauri.conf.json
             chmod +x .github/scripts/rename-tauri-app.sh
             .github/scripts/rename-tauri-app.sh ./src-tauri/tauri.conf.json ${{ inputs.channel }}
-            ctoml ./src-tauri/Cargo.toml package.name "Jan-${{ inputs.channel }}"
+            ctoml ./src-tauri/Cargo.toml package.name "Jane-${{ inputs.channel }}"
             ctoml ./src-tauri/Cargo.toml dependencies.tauri.features[] "devtools"
             chmod +x .github/scripts/rename-workspace.sh
             .github/scripts/rename-workspace.sh ./package.json ${{ inputs.channel }}
@@ -165,6 +163,8 @@ jobs:
           RELEASE_CHANNEL: '${{ inputs.channel }}'
           AUTO_UPDATER_DISABLED: ${{ inputs.disable_updater && 'true' || 'false' }}
           TAURI_TRAY: libappindicator3
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Compiler cache hits
         if: always()
@@ -174,11 +174,13 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: jan-linux-amd64-${{ inputs.new_version }}-deb
+          name: jane-linux-amd64-${{ inputs.new_version }}-deb
           path: ./src-tauri/target/release/bundle/deb/*.deb
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: jan-linux-amd64-${{ inputs.new_version }}-AppImage
-          path: ./src-tauri/target/release/bundle/appimage/*.AppImage
+          name: jane-linux-amd64-${{ inputs.new_version }}-AppImage
+          path: |
+            ./src-tauri/target/release/bundle/appimage/*.AppImage
+            ./src-tauri/target/release/bundle/appimage/*.AppImage.sig

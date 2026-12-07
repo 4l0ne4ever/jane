@@ -243,6 +243,7 @@ export function benchmarkMemoryBandwidth(): number {
   const t0 = performance.now()
   for (let r = 0; r < rounds; r++) dst.set(src)
   const seconds = (performance.now() - t0) / 1000
+  if (!Number.isFinite(seconds) || seconds <= 0) return 40
   // A copy reads and writes every byte.
   const singleCore = (rounds * len * 8 * 2) / seconds / 1e9
   const MULTI_CORE_FACTOR = 2.5

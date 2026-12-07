@@ -50,6 +50,16 @@ const emptyRuntime = (): RuntimeState => ({
 })
 
 const controllers = new Map<string, AbortController>()
+const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const refreshSeq: Record<LocalRuntimeId, number> = { ollama: 0, lmstudio: 0 }
+
+function clearDismissTimer(key: string) {
+  const t = dismissTimers.get(key)
+  if (t) {
+    clearTimeout(t)
+    dismissTimers.delete(key)
+  }
+}
 
 export function runtimeHost(id: LocalRuntimeId) {
   const provider = useModelProvider.getState().getProviderByName(id)
@@ -98,7 +108,9 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
     const ids: LocalRuntimeId[] = id ? [id] : ['ollama', 'lmstudio']
     await Promise.all(
       ids.map(async (rid) => {
+        const seq = ++refreshSeq[rid]
         const probe = await probeRuntime(rid, runtimeHost(rid))
+        if (seq !== refreshSeq[rid]) return
         const prev = get().runtimes[rid]
         const failures = probe.running ? 0 : prev.failures + 1
         const keepOld = !probe.running && failures < 2
@@ -124,12 +136,29 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
   startDownload: async (runtime, { model, quantization, label }) => {
     const key = `${runtime}::${model}::${quantization ?? ''}`
     if (get().jobs[key]?.state === 'running') return
+    clearDismissTimer(key)
+    const startedAt = Date.now()
     const controller = new AbortController()
     controllers.set(key, controller)
     const update = (patch: Partial<DownloadJob>) =>
-      set((state) => ({
-        jobs: { ...state.jobs, [key]: { ...state.jobs[key], ...patch } },
-      }))
+      set((state) => {
+        const existing = state.jobs[key]
+        if (!existing || existing.startedAt !== startedAt) return state
+        return {
+          jobs: { ...state.jobs, [key]: { ...existing, ...patch } },
+        }
+      })
+    const scheduleDismiss = () => {
+      clearDismissTimer(key)
+      const timer = setTimeout(() => {
+        dismissTimers.delete(key)
+        const current = get().jobs[key]
+        if (current && current.startedAt === startedAt) {
+          get().dismissJob(key)
+        }
+      }, FINISHED_JOB_MS)
+      dismissTimers.set(key, timer)
+    }
     set((state) => ({
       jobs: {
         ...state.jobs,
@@ -139,7 +168,7 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
           label,
           progress: null,
           state: 'running',
-          startedAt: Date.now(),
+          startedAt,
         },
       },
     }))
@@ -161,11 +190,11 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
       await get().refresh(runtime)
       // A finished download is in the runtime's model list now; the row only
       // needs to confirm that briefly, then get out of the way.
-      setTimeout(() => get().dismissJob(key), FINISHED_JOB_MS)
+      scheduleDismiss()
     } catch (error) {
       if (controller.signal.aborted) {
         update({ state: 'cancelled' })
-        setTimeout(() => get().dismissJob(key), FINISHED_JOB_MS)
+        scheduleDismiss()
       } else {
         update({
           state: 'error',
@@ -173,7 +202,9 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
         })
       }
     } finally {
-      controllers.delete(key)
+      if (controllers.get(key) === controller) {
+        controllers.delete(key)
+      }
     }
   },
 
@@ -181,12 +212,14 @@ export const useLocalRuntimes = create<LocalRuntimesState>()((set, get) => ({
     controllers.get(key)?.abort()
   },
 
-  dismissJob: (key) =>
+  dismissJob: (key) => {
+    clearDismissTimer(key)
     set((state) => {
       const jobs = { ...state.jobs }
       delete jobs[key]
       return { jobs }
-    }),
+    })
+  },
 }))
 
 /** Size on disk of a model a runtime serves, if it reported one. */

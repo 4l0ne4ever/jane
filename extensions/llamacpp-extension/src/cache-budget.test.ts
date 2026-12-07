@@ -20,4 +20,11 @@ describe('fitCacheBudget', () => {
     expect(fitCacheBudget(8192, null)).toBe(8192)
     expect(fitCacheBudget(0, 500 * GiB)).toBe(0)
   })
+
+  it('handles non-finite and negative inputs safely', () => {
+    expect(fitCacheBudget(Number.NaN, 500 * GiB)).toBe(0)
+    expect(fitCacheBudget(-100, 500 * GiB)).toBe(0)
+    expect(fitCacheBudget(8192, 0)).toBe(0)
+    expect(fitCacheBudget(8192, -1)).toBe(0)
+  })
 })

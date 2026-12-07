@@ -53,11 +53,15 @@ function LocalRuntimesPage() {
   const ensureBenchmark = useDeviceProfile((s) => s.ensureBenchmark)
   const [busy, setBusy] = useState(false)
   const appleSilicon = isAppleSilicon(useHardware((s) => s.hardwareData))
+  useLiveResourcesPolling()
 
   const refreshAll = async () => {
     setBusy(true)
-    await Promise.all([refresh(), detectTools()])
-    setBusy(false)
+    try {
+      await Promise.all([refresh(), detectTools()])
+    } finally {
+      setBusy(false)
+    }
   }
 
   useEffect(() => {
@@ -233,6 +237,8 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
     setStarting(true)
     try {
       await start(id)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
     } finally {
       setStarting(false)
     }
@@ -752,7 +758,6 @@ function RuntimeModelMemory({
   sizeBytes: number
 }) {
   const { t } = useTranslation()
-  useLiveResourcesPolling()
   const availableRam = useLiveResourcesStore((s) => s.availableRam)
   const [arch, setArch] = useState<GgufArch | null>(null)
   useEffect(() => {
@@ -767,12 +772,17 @@ function RuntimeModelMemory({
   }, [runtime, modelId])
   const est = estimateMemory({ weightsBytes: sizeBytes, ctx: 8192, arch })
   const short = availableRam != null && est.total > availableRam
+  const kvHeads = Array.isArray(arch?.headCountKv)
+    ? arch.headCountKv.length > 0
+      ? Math.max(...arch.headCountKv)
+      : '?'
+    : arch?.headCountKv
   return (
     <span
       className={cn('whitespace-nowrap', short ? 'text-yellow-700 dark:text-yellow-400' : 'text-muted-foreground')}
       title={t(est.method === 'architecture' ? 'jane:memory.methodArch' : 'jane:memory.methodHeuristic', {
         layers: arch?.blockCount,
-        kvHeads: Array.isArray(arch?.headCountKv) ? Math.max(...(arch?.headCountKv ?? [0])) : arch?.headCountKv,
+        kvHeads,
         headDim: arch?.keyLength,
       })}
     >

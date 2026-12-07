@@ -69,15 +69,13 @@ export const useAppUpdater = () => {
         }
 
         if (!isDev()) {
+          if (AUTO_UPDATER_DISABLED) {
+            return null
+          }
           // Production mode - use actual Tauri updater
           const update = await getServiceHub().updater().check()
 
           if (update) {
-            if (AUTO_UPDATER_DISABLED) {
-              console.log('Auto updater is disabled')
-              return null
-            }
-
             const newState = {
               isUpdateAvailable: true,
               remindMeLater: false,

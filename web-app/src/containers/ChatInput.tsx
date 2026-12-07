@@ -446,6 +446,7 @@ const ChatInput = memo(function ChatInput({
   const selectionInitialization = useRef({
     key: selectionKey,
     resolved: !loading,
+    modelApplied: false,
   })
   const [selectedAssistantId, setSelectedAssistantIdState] = useState<
     string | undefined
@@ -453,6 +454,7 @@ const ChatInput = memo(function ChatInput({
   const setSelectedAssistantId = useCallback(
     (id: string) => {
       selectionInitialization.current.resolved = true
+      selectionInitialization.current.modelApplied = true
       setSelectedAssistantIdState(id)
       // An assistant can carry its own model; picking it switches to that.
       applyAssistantModel(assistants.find((a) => a.id === id))
@@ -462,11 +464,18 @@ const ChatInput = memo(function ChatInput({
 
   useEffect(() => {
     if (selectionInitialization.current.key !== selectionKey) {
-      selectionInitialization.current = { key: selectionKey, resolved: false }
+      selectionInitialization.current = {
+        key: selectionKey,
+        resolved: false,
+        modelApplied: false,
+      }
     }
     if (!loading && !selectionInitialization.current.resolved) {
       selectionInitialization.current.resolved = true
       setSelectedAssistantIdState(initialAssistantId)
+    }
+    if (!loading && !selectionInitialization.current.modelApplied) {
+      selectionInitialization.current.modelApplied = true
       if (!currentThread) {
         applyAssistantModel(assistants.find((a) => a.id === initialAssistantId))
       }

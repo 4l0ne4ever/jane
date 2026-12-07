@@ -56,6 +56,7 @@ const addLocaleFile = (path: string, module: unknown) => {
 Object.entries(englishFiles).forEach(([path, module]) => addLocaleFile(path, module))
 
 const loading = new Map<string, Promise<void>>()
+let latestRequestedLanguage = ''
 
 /** Loads a language's translations once; English is always loaded. */
 export const loadLanguage = (lng: string): Promise<void> => {
@@ -67,7 +68,12 @@ export const loadLanguage = (lng: string): Promise<void> => {
     )
     pending = Promise.all(
       files.map(async ([path, load]) => addLocaleFile(path, await load()))
-    ).then(() => undefined)
+    )
+      .then(() => undefined)
+      .catch((error) => {
+        loading.delete(lng)
+        throw error
+      })
     loading.set(lng, pending)
   }
   return pending
@@ -149,9 +155,18 @@ const translate = (key: string, options: Record<string, unknown> = {}): string =
 
 // Change language function
 const changeLanguage = (lng: string): void => {
+  latestRequestedLanguage = lng
   if (i18nInstance && !resources[lng]) {
     // Not loaded yet: switch once it is (callers re-render on the setting).
-    void loadLanguage(lng).then(() => resources[lng] && changeLanguage(lng))
+    void loadLanguage(lng)
+      .then(() => {
+        if (latestRequestedLanguage === lng && resources[lng]) {
+          changeLanguage(lng)
+        }
+      })
+      .catch((error) => {
+        console.error(`Failed to load language ${lng}:`, error)
+      })
     return
   }
   if (i18nInstance && resources[lng]) {

@@ -13,9 +13,16 @@ export function prepareReadme(markdown: string, readmeUrl?: string): string {
   const base = readmeUrl ? readmeUrl.replace(/[^/]*$/, '') : null
   if (!base) return md.trim()
   const absolute = (path: string) => {
-    if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(path)) return path
-    if (path.startsWith('/')) return new URL(path, 'https://huggingface.co').toString()
-    return new URL(path.replace(/^\.\//, ''), base).toString()
+    const trimmed = path.trim()
+    if (/^(?:https?:|mailto:|#|\/\/)/i.test(trimmed)) return trimmed
+    // Strip dangerous URI schemes (javascript:, vbscript:, data:, file:, ...)
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return ''
+    try {
+      if (trimmed.startsWith('/')) return new URL(trimmed, 'https://huggingface.co').toString()
+      return new URL(trimmed.replace(/^\.\//, ''), base).toString()
+    } catch {
+      return trimmed
+    }
   }
   md = md.replace(/(!?\[[^\]]*\]\()\s*<?([^)\s>]+)>?/g, (_, lead, path) => `${lead}${absolute(path)}`)
   md = md.replace(/(<(?:img|source)\b[^>]*?\bsrc=["'])([^"']+)(["'])/gi, (_, a, path, b) => `${a}${absolute(path)}${b}`)

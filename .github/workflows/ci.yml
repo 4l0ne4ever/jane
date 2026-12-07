@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ts-lint-and-test:
+    name: TypeScript Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6.3.0
+        with:
+          node-version: 20
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install dependencies
+        run: yarn install --immutable
+      - name: Build workspace dependencies
+        run: yarn build:core && yarn build:extensions
+      - name: Lint web-app
+        run: yarn lint
+      - name: Run Vitest suite
+        run: yarn test
+
+  rust-check:
+    name: Rust Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - name: Test tauri-plugin-hardware
+        run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-hardware/Cargo.toml
+      - name: Test local_tools
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib core::local_tools
+
+  version-check:
+    name: Version Sync Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Verify tauri.conf.json and Cargo.toml versions match
+        run: |
+          TAURI_VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO_VER=$(grep -m1 '^version = ' src-tauri/Cargo.toml | cut -d'"' -f2)
+          CLI_VER=$(grep -m1 '^version = ' src-tauri/jan-cli/Cargo.toml | cut -d'"' -f2)
+          echo "tauri.conf.json=$TAURI_VER Cargo.toml=$CARGO_VER jan-cli=$CLI_VER"
+          test "$TAURI_VER" = "$CARGO_VER"
+          test "$TAURI_VER" = "$CLI_VER"

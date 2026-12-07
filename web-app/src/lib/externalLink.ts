@@ -24,11 +24,16 @@ export function externalHref(href: string | undefined | null): string | null {
  * the app window itself must never navigate away from the app.
  */
 export function openExternalUrl(url: string): void {
+  const safe = externalHref(url)
+  if (!safe) {
+    console.warn('Blocked opening non-external URL:', url)
+    return
+  }
   if (isPlatformTauri()) {
-    void openUrl(url).catch((error) =>
+    void openUrl(safe).catch((error) =>
       console.error('Failed to open external URL:', error)
     )
     return
   }
-  window.open(url, '_blank', 'noopener,noreferrer')
+  window.open(safe, '_blank', 'noopener,noreferrer')
 }

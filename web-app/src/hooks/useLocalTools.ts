@@ -45,9 +45,10 @@ export function percentFromLine(line: string): number | null {
 }
 
 let listening: Promise<unknown> | null = null
+const startingTools = new Set<Exclude<LocalToolId, 'hf'>>()
 
-function ensureListener() {
-  if (listening) return
+function ensureListener(): Promise<unknown> {
+  if (listening) return listening
   listening = listen<{ id: LocalToolId; line: string }>('local-tool-install', (e) => {
     const { id, line } = e.payload
     useLocalTools.setState((s) => {
@@ -67,6 +68,7 @@ function ensureListener() {
   }).catch(() => {
     listening = null
   })
+  return listening
 }
 
 /** Waits until a just-started runtime answers its API, up to `ms`. */
@@ -107,7 +109,7 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
       installs: { ...s.installs, [id]: { state: 'installing', log: [], percent: null } },
     }))
     try {
-      ensureListener()
+      await ensureListener()
       await invoke('install_local_tool', { tool: id })
       await get().detect()
       // An installer can exit cleanly without leaving the tool behind (e.g. it
@@ -136,7 +138,13 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
   },
 
   start: async (id) => {
-    await invoke('start_local_tool', { tool: id })
-    await waitForRuntime(id, 20_000)
+    if (startingTools.has(id)) return
+    startingTools.add(id)
+    try {
+      await invoke('start_local_tool', { tool: id })
+      await waitForRuntime(id, 20_000)
+    } finally {
+      startingTools.delete(id)
+    }
   },
 }))

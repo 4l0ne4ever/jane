@@ -154,9 +154,17 @@ mod engine {
         ));
         // clang 23 makes -Wincompatible-pointer-types an error by default, and
         // ggml-cpu's x86 quants.c passes block pointers to `const char *`
-        // helpers. Keep it a warning. Set here rather than through CFLAGS,
-        // which cc-rs would also hand to cl.exe for other crates.
-        cmd.arg("-DCMAKE_C_FLAGS=-Wno-error=incompatible-pointer-types");
+        // helpers. Keep it a warning. Passed via the CMake subprocess's CFLAGS
+        // env so it stays scoped to the engine build (never leaking to cc-rs)
+        // while letting CMake append it to the toolchain's CMAKE_C_FLAGS_INIT.
+        let mut cflags = env::var("CFLAGS").unwrap_or_default();
+        if !cflags.contains("-Wno-error=incompatible-pointer-types") {
+            if !cflags.is_empty() {
+                cflags.push(' ');
+            }
+            cflags.push_str("-Wno-error=incompatible-pointer-types");
+        }
+        cmd.env("CFLAGS", cflags);
         windows_cuda_host_compiler(cmd);
     }
 

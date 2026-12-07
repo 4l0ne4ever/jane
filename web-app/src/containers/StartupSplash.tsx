@@ -60,24 +60,48 @@ export function StartupSplash() {
   const [leaving, setLeaving] = useState(false)
   const [steps, setSteps] = useState<Step[]>(INITIAL)
   const started = useRef(false)
+  const cancelledRef = useRef(false)
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
 
-  const patch = (key: Step['key'], next: Partial<Step>) =>
+  const patch = (key: Step['key'], next: Partial<Step>) => {
+    if (cancelledRef.current) return
     setSteps((prev) => prev.map((s) => (s.key === key ? { ...s, ...next } : s)))
+  }
+
+  const clearTimers = () => {
+    for (const id of timersRef.current) clearTimeout(id)
+    timersRef.current = []
+  }
 
   const close = () => {
+    if (cancelledRef.current) return
+    cancelledRef.current = true
+    clearTimers()
     setLeaving(true)
-    setTimeout(() => setVisible(false), 250)
+    const id = setTimeout(() => setVisible(false), 250)
+    timersRef.current.push(id)
   }
+
+  useEffect(() => {
+    if (!visible) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible])
 
   useEffect(() => {
     if (!visible || started.current) return
     started.current = true
     shownThisLaunch = true
-    let cancelled = false
+    cancelledRef.current = false
 
     ;(async () => {
       // 1. Hardware
       const ok = await waitForHardware(5000)
+      if (cancelledRef.current) return
       const hw = useHardware.getState().hardwareData
       patch('hardware', {
         state: ok ? 'ok' : 'missing',
@@ -95,11 +119,13 @@ export function StartupSplash() {
       // 2. Memory speed: measured once, then reused for a month.
       patch('benchmark', { state: 'running' })
       await new Promise((r) => setTimeout(r, 50)) // let the row paint first
+      if (cancelledRef.current) return
       const profile = useDeviceProfile.getState()
       const hwNow = useHardware.getState().hardwareData
       if (!profile.benchmarkedAt || profile.benchmarkedOn !== hardwareFingerprint(hwNow)) {
         await profile.runBenchmark()
       }
+      if (cancelledRef.current) return
       const measured = useDeviceProfile.getState()
       const bw = estimateBandwidth(hwNow, 4 * 1024 ** 3, {
         cpuGbps: measured.cpuBenchmarkGbps,
@@ -119,6 +145,7 @@ export function StartupSplash() {
           .catch(() => null),
         6000
       )
+      if (cancelledRef.current) return
       patch('engine', {
         state: version ? 'ok' : 'missing',
         detail: version ? `llama.cpp ${version.version} (${version.tag})` : undefined,
@@ -128,6 +155,7 @@ export function StartupSplash() {
       patch('ollama', { state: 'running' })
       patch('lmstudio', { state: 'running' })
       await useLocalRuntimes.getState().refresh()
+      if (cancelledRef.current) return
       const rt = useLocalRuntimes.getState().runtimes
       for (const id of ['ollama', 'lmstudio'] as const) {
         patch(id, {
@@ -136,11 +164,14 @@ export function StartupSplash() {
         })
       }
 
-      if (!cancelled) setTimeout(close, 900)
+      if (!cancelledRef.current) {
+        timersRef.current.push(setTimeout(close, 900))
+      }
     })()
 
     return () => {
-      cancelled = true
+      cancelledRef.current = true
+      clearTimers()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible])
@@ -150,6 +181,9 @@ export function StartupSplash() {
   return (
     <div
       data-testid="startup-splash"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('jane:splash.title')}
       className={cn(
         'fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm transition-opacity duration-250',
         leaving ? 'opacity-0' : 'opacity-100'

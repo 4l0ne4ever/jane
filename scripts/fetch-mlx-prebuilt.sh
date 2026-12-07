@@ -15,17 +15,22 @@ if [ -x "$DEST/mlx-server" ] && [ -f "$DEST/mlx-swift_Cmlx.bundle/Contents/Resou
   exit 0
 fi
 
-VERSION="${JAN_MLX_VERSION:-$(node -p "require('./src-tauri/tauri.conf.json').version")}"
+VERSION="${JAN_MLX_VERSION:-0.8.8}"
 URL="https://github.com/janhq/jan/releases/download/v${VERSION}/Jan_${VERSION}_universal.dmg"
 WORK="$(mktemp -d)"
 MNT="$WORK/mnt"
-trap 'hdiutil detach "$MNT" -quiet 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'hdiutil detach "$MNT" -quiet 2>/dev/null || hdiutil detach "$MNT" -force -quiet 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 echo "fetch-mlx-prebuilt: downloading Jan ${VERSION} to extract mlx-server"
 curl -fL --progress-bar -o "$WORK/jan.dmg" "$URL"
+if [ -n "${JAN_MLX_SHA256:-}" ]; then
+  echo "${JAN_MLX_SHA256}  $WORK/jan.dmg" | shasum -a 256 -c -
+fi
 hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$WORK/jan.dmg" >/dev/null
 SRC="$MNT/Jan.app/Contents/Resources/resources/bin"
 [ -x "$SRC/mlx-server" ] || { echo "fetch-mlx-prebuilt: no mlx-server in $URL" >&2; exit 1; }
+[ -d "$SRC/mlx-swift_Cmlx.bundle" ] || { echo "fetch-mlx-prebuilt: no mlx-swift_Cmlx.bundle in $URL" >&2; exit 1; }
+codesign --verify --deep --strict "$SRC/mlx-server"
 
 mkdir -p "$DEST"
 rm -rf "$DEST/mlx-swift_Cmlx.bundle"

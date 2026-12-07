@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { HardDrive, MemoryStick } from 'lucide-react'
 import { cn, formatBytes } from '@/lib/utils'
 import { useTranslation } from '@/i18n/react-i18next-compat'
@@ -41,13 +41,11 @@ export function ModelMemoryInfo({
   const { arch, loading } = useModelArch({ ggufUrl, configUrl })
   const choices = useMemo(() => contextChoices(arch?.contextLength), [arch?.contextLength])
   const [ctx, setCtx] = useState(8192)
-  useEffect(() => {
-    if (!choices.includes(ctx)) setCtx(choices.includes(8192) ? 8192 : choices[0])
-  }, [choices, ctx])
+  const effectiveCtx = choices.includes(ctx) ? ctx : (choices.includes(8192) ? 8192 : choices[0])
 
   const est = useMemo(
-    () => estimateMemory({ weightsBytes, projectorBytes, ctx, arch }),
-    [weightsBytes, projectorBytes, ctx, arch]
+    () => estimateMemory({ weightsBytes, projectorBytes, ctx: effectiveCtx, arch }),
+    [weightsBytes, projectorBytes, effectiveCtx, arch]
   )
 
   const unified = isAppleSilicon(hardware)
@@ -78,10 +76,11 @@ export function ModelMemoryInfo({
           <button
             key={c}
             type="button"
+            aria-pressed={c === effectiveCtx}
             onClick={() => setCtx(c)}
             className={cn(
               'rounded-md px-2 py-0.5 text-xs font-mono border',
-              c === ctx ? 'bg-secondary text-foreground border-border' : 'text-muted-foreground border-transparent hover:border-border'
+              c === effectiveCtx ? 'bg-secondary text-foreground border-border' : 'text-muted-foreground border-transparent hover:border-border'
             )}
           >
             {c >= 1024 ? `${Math.round(c / 1024)}K` : c}
@@ -109,7 +108,7 @@ export function ModelMemoryInfo({
             <div
               key={p.key}
               className={p.color}
-              style={{ width: `${(p.bytes / est.total) * 100}%` }}
+              style={{ width: `${est.total > 0 ? (p.bytes / est.total) * 100 : 0}%` }}
               title={t(`jane:memory.part.${p.key}`)}
             />
           ))}
@@ -148,7 +147,9 @@ export function ModelMemoryInfo({
             ? t('jane:memory.methodArch', {
                 layers: arch.blockCount,
                 kvHeads: Array.isArray(arch.headCountKv)
-                  ? Math.max(...arch.headCountKv)
+                  ? arch.headCountKv.length > 0
+                    ? Math.max(...arch.headCountKv)
+                    : '?'
                   : (arch.headCountKv ?? '?'),
                 headDim: arch.keyLength ?? '?',
               })

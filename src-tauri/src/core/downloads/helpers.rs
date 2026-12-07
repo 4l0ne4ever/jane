@@ -16,30 +16,6 @@ use url::Url;
 
 // ===== CONSTANTS =====
 
-/// Jan mirror prefix for HuggingFace downloads
-/// - Stable builds: https://apps.jan.ai/
-/// - Nightly builds: https://apps-nightly.jan.ai/
-const JAN_MIRROR_PREFIX_STABLE: &str = "https://apps.jan.ai/";
-const JAN_MIRROR_PREFIX_NIGHTLY: &str = "https://apps-nightly.jan.ai/";
-
-/// Domains that should use mirror download with fallback
-const MIRROR_DOMAINS: &[&str] = &["huggingface.co"];
-
-/// Check if this is a nightly build based on package name
-fn is_nightly_build() -> bool {
-    let pkg_name = env!("CARGO_PKG_NAME");
-    pkg_name.to_lowercase().contains("nightly")
-}
-
-/// Get the appropriate mirror prefix based on build type
-fn get_mirror_prefix() -> &'static str {
-    if is_nightly_build() {
-        JAN_MIRROR_PREFIX_NIGHTLY
-    } else {
-        JAN_MIRROR_PREFIX_STABLE
-    }
-}
-
 /// Secret key for HMAC request authentication
 /// - In CI: Set JAN_SIGNING_KEY environment variable at build time
 /// - In local dev: Falls back to a test key
@@ -71,26 +47,10 @@ pub fn err_chain_to_string(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
-/// Converts a URL to Jan mirror URL if applicable
-/// e.g., https://huggingface.co/... -> https://apps.jan.ai/huggingface.co/...
-/// or for nightly: https://huggingface.co/... -> https://apps-nightly.jan.ai/huggingface.co/...
-pub fn convert_to_mirror_url(url: &str) -> Option<String> {
-    let parsed = Url::parse(url).ok()?;
-    let host = parsed.host_str()?;
-
-    // Check if the domain should use mirror
-    if MIRROR_DOMAINS
-        .iter()
-        .any(|domain| host == *domain || host.ends_with(&format!(".{}", domain)))
-    {
-        // Remove the scheme (https://) and prepend mirror prefix
-        let url_without_scheme = url
-            .strip_prefix("https://")
-            .or_else(|| url.strip_prefix("http://"))?;
-        Some(format!("{}{}", get_mirror_prefix(), url_without_scheme))
-    } else {
-        None
-    }
+/// Mirror routing through upstream Jan (`apps.jan.ai`) is disabled in Jane so
+/// model downloads connect directly to their origin (e.g. Hugging Face).
+pub fn convert_to_mirror_url(_url: &str) -> Option<String> {
+    None
 }
 
 /// Get session identifier for request signing

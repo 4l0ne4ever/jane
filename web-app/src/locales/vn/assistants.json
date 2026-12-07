@@ -38,7 +38,7 @@
   "model": "Model",
   "modelAuto": "Model đang chọn trong khung chat",
   "modelHint": "Chat mới với assistant này sẽ tự chuyển sang model này. Model local chạy ngay trên máy bạn.",
-  "modelMissing": "{{model}} không còn trên máy; chat sẽ dùng model đang chọn.",
+  "modelMissing": "{{model}} không còn khả dụng; chat sẽ dùng model đang chọn.",
   "localModels": "Trên máy này",
   "cloudModels": "Cloud",
   "noLocalModels": "Chưa có model local. Tải một model trong Hub.",

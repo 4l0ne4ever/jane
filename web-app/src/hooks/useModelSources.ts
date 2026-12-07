@@ -8,11 +8,12 @@ import { sanitizeModelId } from '@/lib/utils'
 /** The catalog changes a few times a day; refetching it on every Hub visit
  *  re-parsed ~500 KB, rebuilt the search index and re-rendered every card. */
 const CATALOG_FRESH_MS = 15 * 60 * 1000
-let lastFetchedAt = 0
+let inflightFetch: Promise<void> | null = null
 
 // Zustand store for model sources
 type ModelSourcesState = {
   sources: CatalogModel[]
+  lastFetchedAt: number
   error: Error | null
   loading: boolean
   fetchSources: () => Promise<void>
@@ -24,37 +25,46 @@ export const useModelSources = create<ModelSourcesState>()(
   persist(
     (set, get) => ({
       sources: [],
+      lastFetchedAt: 0,
       error: null,
       loading: false,
       ensureSources: async () => {
-        if (get().sources.length && Date.now() - lastFetchedAt < CATALOG_FRESH_MS) return
+        if (get().sources.length && Date.now() - get().lastFetchedAt < CATALOG_FRESH_MS) return
         await get().fetchSources()
       },
       fetchSources: async () => {
-        set({ loading: true, error: null })
-        try {
-          const newSources = await getServiceHub()
-            .models()
-            .fetchModelCatalog()
-            .then((catalogs) =>
-              catalogs.map((catalog) => ({
-                ...catalog,
-                quants: catalog.quants?.map((quant) => ({
-                  ...quant,
-                  model_id: sanitizeModelId(quant.model_id),
-                })),
-                is_mlx: catalog.library_name === 'mlx',
-              })).filter(e => IS_MACOS ? true : !e.is_mlx)
-            )
+        if (inflightFetch) return inflightFetch
+        inflightFetch = (async () => {
+          set({ loading: true, error: null })
+          try {
+            const newSources = await getServiceHub()
+              .models()
+              .fetchModelCatalog()
+              .then((catalogs) =>
+                catalogs
+                  .map((catalog) => ({
+                    ...catalog,
+                    quants: catalog.quants?.map((quant) => ({
+                      ...quant,
+                      model_id: sanitizeModelId(quant.model_id),
+                    })),
+                    is_mlx: catalog.library_name === 'mlx',
+                  }))
+                  .filter((e) => (IS_MACOS ? true : !e.is_mlx))
+              )
 
-          lastFetchedAt = Date.now()
-          set({
-            sources: newSources.length ? newSources : get().sources,
-            loading: false,
-          })
-        } catch (error) {
-          set({ error: error as Error, loading: false })
-        }
+            set({
+              sources: newSources.length ? newSources : get().sources,
+              lastFetchedAt: Date.now(),
+              loading: false,
+            })
+          } catch (error) {
+            set({ error: error as Error, loading: false })
+          } finally {
+            inflightFetch = null
+          }
+        })()
+        return inflightFetch
       },
     }),
     {
@@ -64,6 +74,10 @@ export const useModelSources = create<ModelSourcesState>()(
       // Hub visit. localStorage is synchronous, so no skipHydration needed.
       name: localStorageKey.modelSources,
       storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        sources: state.sources,
+        lastFetchedAt: state.lastFetchedAt,
+      }),
     }
   )
 )

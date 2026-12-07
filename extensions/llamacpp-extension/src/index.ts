@@ -971,11 +971,11 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
   let free: number | null = null
   try {
    free = (await getDiskSpace(await this.getProviderPath())).available
-  } catch {
-   // Unknown free space: trust the setting.
+  } catch (err) {
+   logger.warn(`Could not read disk space for conversation cache budget: ${err}`)
   }
   const budget = fitCacheBudget(raw, free)
-  if (budget < raw) {
+  if (free !== null && budget < Math.floor(raw)) {
    logger.info(`Conversation cache capped at ${budget} MiB (disk has ${free} bytes free)`)
   }
   return budget

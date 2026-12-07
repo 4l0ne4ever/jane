@@ -21,7 +21,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: jane-release-${{ github.ref }}
@@ -51,6 +51,7 @@ jobs:
   build-macos:
     needs: [version]
     uses: ./.github/workflows/template-tauri-build-macos-external.yml
+    secrets: inherit
     with:
       ref: ${{ github.ref }}
       new_version: ${{ needs.version.outputs.version }}
@@ -59,6 +60,7 @@ jobs:
   build-windows-x64:
     needs: [version]
     uses: ./.github/workflows/template-tauri-build-windows-x64-external.yml
+    secrets: inherit
     with:
       ref: ${{ github.ref }}
       new_version: ${{ needs.version.outputs.version }}
@@ -69,22 +71,88 @@ jobs:
   build-linux-x64:
     needs: [version]
     uses: ./.github/workflows/template-tauri-build-linux-x64-external.yml
+    secrets: inherit
     with:
       ref: ${{ github.ref }}
       new_version: ${{ needs.version.outputs.version }}
       channel: stable
-      # Jane publishes no signed updater feed; keep the in-app updater off.
-      disable_updater: true
 
   release:
     needs: [version, build-macos, build-windows-x64, build-linux-x64]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download installers
         uses: actions/download-artifact@v4.3.0
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate latest.json updater manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          node - <<'EOF'
+          const fs = require('fs')
+          const path = require('path')
+          const dir = 'dist'
+          const version = process.env.VERSION
+          const repo = process.env.REPO
+          const base = `https://github.com/${repo}/releases/download/v${version}`
+          const files = fs.readdirSync(dir)
+
+          const pick = (re) => files.find((f) => re.test(f))
+          const readSig = (file) => {
+            if (!file) return null
+            const sigPath = path.join(dir, `${file}.sig`)
+            return fs.existsSync(sigPath) ? fs.readFileSync(sigPath, 'utf8').trim() : null
+          }
+
+          const platforms = {}
+          const mac = pick(/\.app\.tar\.gz$/)
+          const macSig = readSig(mac)
+          if (mac && macSig) {
+            const entry = { signature: macSig, url: `${base}/${encodeURIComponent(mac)}` }
+            platforms['darwin-aarch64'] = entry
+            platforms['darwin-x86_64'] = entry
+          }
+
+          const win = pick(/-setup\.exe$/)
+          const winSig = readSig(win)
+          if (win && winSig) {
+            platforms['windows-x86_64'] = {
+              signature: winSig,
+              url: `${base}/${encodeURIComponent(win)}`,
+            }
+          }
+
+          const linux = pick(/\.AppImage$/)
+          const linuxSig = readSig(linux)
+          if (linux && linuxSig) {
+            platforms['linux-x86_64'] = {
+              signature: linuxSig,
+              url: `${base}/${encodeURIComponent(linux)}`,
+            }
+          }
+
+          if (Object.keys(platforms).length === 0) {
+            console.log('No signed updater artifacts found; skipping latest.json')
+            process.exit(0)
+          }
+
+          const manifest = {
+            version,
+            notes: `Jane v${version}`,
+            pub_date: new Date().toISOString(),
+            platforms,
+          }
+          fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
+          console.log('Generated dist/latest.json:')
+          console.log(fs.readFileSync(path.join(dir, 'latest.json'), 'utf8'))
+          EOF
 
       - name: Publish GitHub Release
         shell: bash

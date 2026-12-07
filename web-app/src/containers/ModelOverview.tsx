@@ -146,7 +146,7 @@ function ModelCard({ content, loading, url }: { content: string; loading: boolea
         <span className="text-xs font-normal text-muted-foreground">{t('jane:tags.modelCardHint')}</span>
       </button>
       {open && (
-        <div className="mt-4 prose prose-invert max-w-none">
+        <div className="mt-4 prose dark:prose-invert max-w-none">
           {loading ? (
             <p className="text-sm text-muted-foreground">{t('jane:tags.modelCardLoading')}</p>
           ) : (

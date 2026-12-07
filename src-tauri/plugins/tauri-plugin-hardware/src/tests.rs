@@ -162,9 +162,37 @@ fn disk_space_reports_the_volume_of_an_existing_path() {
     let space = crate::commands::disk_space_for(&dir).expect("temp dir has a volume");
     assert!(space.total > 0);
     assert!(space.available <= space.total);
-    assert!(std::fs::canonicalize(&dir)
-        .unwrap()
-        .starts_with(&space.mount_point));
+    let canonical = std::fs::canonicalize(&dir).unwrap();
+    assert!(crate::commands::path_is_on_mount(
+        &canonical,
+        std::path::Path::new(&space.mount_point),
+        cfg!(windows),
+    ));
+}
+
+#[test]
+fn disk_space_matches_windows_verbatim_and_mixed_case_paths() {
+    use std::path::Path;
+    assert!(crate::commands::path_is_on_mount(
+        Path::new(r"\\?\C:\Users\Alice\AppData\Roaming\Jane\data"),
+        Path::new(r"C:\"),
+        true,
+    ));
+    assert!(crate::commands::path_is_on_mount(
+        Path::new(r"\\?\c:\users\alice"),
+        Path::new(r"C:\"),
+        true,
+    ));
+    assert!(!crate::commands::path_is_on_mount(
+        Path::new(r"\\?\D:\Models"),
+        Path::new(r"C:\"),
+        true,
+    ));
+}
+
+#[test]
+fn disk_space_rejects_empty_path() {
+    assert!(crate::commands::disk_space_for(std::path::Path::new("")).is_err());
 }
 
 #[test]

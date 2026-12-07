@@ -243,6 +243,7 @@ function SetupScreen() {
 
   // Check model support for variants when janNewModel is available
   useEffect(() => {
+    let cancelled = false
     const checkModelSupport = async () => {
       if (!janNewModel) return
 
@@ -262,47 +263,56 @@ function SetupScreen() {
         'RED' | 'YELLOW' | 'GREEN' | 'GREY'
       >()
 
-      for (const quantization of SETUP_SCREEN_QUANTIZATIONS) {
-        const variant = janNewModel.quants?.find((quant) =>
-          quant.model_id.toLowerCase().includes(quantization)
-        )
+      try {
+        for (const quantization of SETUP_SCREEN_QUANTIZATIONS) {
+          if (cancelled) return
+          const variant = janNewModel.quants?.find((quant) =>
+            quant.model_id.toLowerCase().includes(quantization)
+          )
 
-        if (variant) {
-          const cached = getCachedSupport(variant.model_id)
-          if (cached) {
-            console.log(`[SetupScreen] ${variant.model_id}: ${cached} (cached)`)
-            variantSupportMap.set(variant.model_id, cached)
-            continue
-          }
+          if (variant) {
+            const cached = getCachedSupport(variant.model_id)
+            if (cached) {
+              console.log(`[SetupScreen] ${variant.model_id}: ${cached} (cached)`)
+              variantSupportMap.set(variant.model_id, cached)
+              continue
+            }
 
-          try {
-            console.log(
-              `[SetupScreen] Checking support for ${variant.model_id}...`
-            )
-            const supportStatus = await serviceHub
-              .models()
-              .isModelSupported(variant.path)
+            try {
+              console.log(
+                `[SetupScreen] Checking support for ${variant.model_id}...`
+              )
+              const supportStatus = await serviceHub
+                .models()
+                .isModelSupported(variant.path)
 
-            console.log(`[SetupScreen] ${variant.model_id}: ${supportStatus}`)
-            setCachedSupport(variant.model_id, supportStatus)
-            variantSupportMap.set(variant.model_id, supportStatus)
-          } catch (error) {
-            console.error(
-              `[SetupScreen] Error checking support for ${variant.model_id}:`,
-              error
-            )
-            variantSupportMap.set(variant.model_id, 'GREY')
-            setCachedSupport(variant.model_id, 'GREY')
+              console.log(`[SetupScreen] ${variant.model_id}: ${supportStatus}`)
+              setCachedSupport(variant.model_id, supportStatus)
+              variantSupportMap.set(variant.model_id, supportStatus)
+            } catch (error) {
+              console.error(
+                `[SetupScreen] Error checking support for ${variant.model_id}:`,
+                error
+              )
+              variantSupportMap.set(variant.model_id, 'GREY')
+              setCachedSupport(variant.model_id, 'GREY')
+            }
           }
         }
-      }
 
-      setSupportedVariants(variantSupportMap)
-      supportCheckInProgress.current = false
-      setIsSupportCheckComplete(true)
+        if (!cancelled) {
+          setSupportedVariants(variantSupportMap)
+          setIsSupportCheckComplete(true)
+        }
+      } finally {
+        supportCheckInProgress.current = false
+      }
     }
 
-    checkModelSupport()
+    void checkModelSupport()
+    return () => {
+      cancelled = true
+    }
   }, [janNewModel, serviceHub])
 
   useEffect(() => {
@@ -411,7 +421,7 @@ function SetupScreen() {
   const startDownload = useCallback(
     (option: SetupModelOption) => {
       addLocalDownloadingModel(option.modelId)
-      serviceHub
+      void serviceHub
         .models()
         .pullModelWithMetadata(
           option.modelId,
@@ -420,6 +430,10 @@ function SetupScreen() {
           huggingfaceToken,
           true
         )
+        .catch((error) => {
+          console.error('[SetupScreen] Failed to start download:', error)
+          toast.error(error instanceof Error ? error.message : String(error))
+        })
     },
     [addLocalDownloadingModel, serviceHub, huggingfaceToken]
   )
@@ -443,32 +457,38 @@ function SetupScreen() {
     if (!selected || hasNavigatedRef.current) return
     hasNavigatedRef.current = true
 
-    // Refresh providers so the model is available in the store before selecting
-    const providers = await serviceHub.providers().getProviders()
-    setProviders(providers)
+    try {
+      // Refresh providers so the model is available in the store before selecting
+      const providers = await serviceHub.providers().getProviders()
+      setProviders(providers)
 
-    // On Windows the provider may list model IDs with backslashes (from filesystem paths)
-    // while the catalog uses forward slashes, so try both formats
-    const catalogId = selected.modelId
-    const backslashId = catalogId.replace(/\//g, '\\')
-    const found =
-      selectModelProvider('llamacpp', catalogId) ||
-      selectModelProvider('llamacpp', backslashId)
-    const modelId = found ? found.id : catalogId
+      // On Windows the provider may list model IDs with backslashes (from filesystem paths)
+      // while the catalog uses forward slashes, so try both formats
+      const catalogId = selected.modelId
+      const backslashId = catalogId.replace(/\//g, '\\')
+      const found =
+        selectModelProvider('llamacpp', catalogId) ||
+        selectModelProvider('llamacpp', backslashId)
+      const modelId = found ? found.id : catalogId
 
-    toast.dismiss(`model-validation-started-${catalogId}`)
-    localStorage.setItem(localStorageKey.setupCompleted, 'true')
-    localStorage.setItem(
-      localStorageKey.lastUsedModel,
-      JSON.stringify({ provider: 'llamacpp', model: modelId })
-    )
-    navigate({
-      to: route.home,
-      replace: true,
-      search: {
-        threadModel: { id: modelId, provider: 'llamacpp' },
-      },
-    })
+      toast.dismiss(`model-validation-started-${catalogId}`)
+      localStorage.setItem(localStorageKey.setupCompleted, 'true')
+      localStorage.setItem(
+        localStorageKey.lastUsedModel,
+        JSON.stringify({ provider: 'llamacpp', model: modelId })
+      )
+      navigate({
+        to: route.home,
+        replace: true,
+        search: {
+          threadModel: { id: modelId, provider: 'llamacpp' },
+        },
+      })
+    } catch (error) {
+      hasNavigatedRef.current = false
+      console.error('[SetupScreen] Failed to complete setup:', error)
+      toast.error(error instanceof Error ? error.message : String(error))
+    }
   }, [selected, navigate, selectModelProvider, serviceHub, setProviders])
 
   // Leaving setup is driven by the import event rather than by provider state,

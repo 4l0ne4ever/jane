@@ -25,6 +25,8 @@ interface LiveResourcesState extends LiveResources {
   refresh: () => Promise<void>
 }
 
+let inflightRefresh: Promise<void> | null = null
+
 export const useLiveResourcesStore = create<LiveResourcesState>()((set) => ({
   availableRam: null,
   totalRam: null,
@@ -33,27 +35,33 @@ export const useLiveResourcesStore = create<LiveResourcesState>()((set) => ({
   diskTotal: null,
   updatedAt: null,
   refresh: async () => {
-    const hub = getServiceHub()
-    const [usage, folder] = await Promise.all([
-      hub.hardware().getSystemUsage().catch(() => null),
-      hub.app().getJanDataFolder().catch(() => undefined),
-    ])
-    const disk = folder
-      ? await hub.hardware().getDiskSpace(folder).catch(() => null)
-      : null
-    const gpus = (usage?.gpus ?? []).filter((g) => g.total_memory > 0)
-    set({
-      availableRam: usage
-        ? (usage.available_memory ?? usage.total_memory - usage.used_memory) * MIB
-        : null,
-      totalRam: usage ? usage.total_memory * MIB : null,
-      freeVram: gpus.length
-        ? gpus.reduce((s, g) => s + (g.total_memory - g.used_memory), 0) * MIB
-        : null,
-      diskFree: disk?.available ?? null,
-      diskTotal: disk?.total ?? null,
-      updatedAt: Date.now(),
+    if (inflightRefresh) return inflightRefresh
+    inflightRefresh = (async () => {
+      const hub = getServiceHub()
+      const [usage, folder] = await Promise.all([
+        hub.hardware().getSystemUsage().catch(() => null),
+        hub.app().getJanDataFolder().catch(() => undefined),
+      ])
+      const disk = folder
+        ? await hub.hardware().getDiskSpace(folder).catch(() => null)
+        : null
+      const gpus = (usage?.gpus ?? []).filter((g) => g.total_memory > 0)
+      set({
+        availableRam: usage
+          ? Math.max(0, usage.available_memory ?? usage.total_memory - usage.used_memory) * MIB
+          : null,
+        totalRam: usage ? Math.max(0, usage.total_memory) * MIB : null,
+        freeVram: gpus.length
+          ? gpus.reduce((s, g) => s + Math.max(0, g.total_memory - g.used_memory), 0) * MIB
+          : null,
+        diskFree: disk?.available ?? null,
+        diskTotal: disk?.total ?? null,
+        updatedAt: Date.now(),
+      })
+    })().finally(() => {
+      inflightRefresh = null
     })
+    return inflightRefresh
   },
 }))
 
@@ -64,11 +72,13 @@ let timer: ReturnType<typeof setInterval> | null = null
 export function useLiveResourcesPolling() {
   useEffect(() => {
     subscribers++
-    const { refresh } = useLiveResourcesStore.getState()
-    void refresh()
+    const { refresh, updatedAt } = useLiveResourcesStore.getState()
+    if (subscribers === 1 || updatedAt === null || Date.now() - updatedAt >= POLL_MS) {
+      void refresh()
+    }
     if (!timer) timer = setInterval(() => void refresh(), POLL_MS)
     return () => {
-      subscribers--
+      subscribers = Math.max(0, subscribers - 1)
       if (subscribers === 0 && timer) {
         clearInterval(timer)
         timer = null

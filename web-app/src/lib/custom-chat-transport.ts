@@ -1,5 +1,5 @@
 import { type UIMessage } from '@ai-sdk/react'
-import { ollamaServedContext } from '@/lib/localRuntimes'
+import { OLLAMA_DEFAULT_CONTEXT, ollamaServedContext } from '@/lib/localRuntimes'
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import {
   convertToModelMessages,
@@ -289,11 +289,14 @@ export async function autoContextWindow(
       return live || configured
     }
     if (providerId === 'mlx') return configured
-    if (providerId === 'ollama') return await ollamaServedContext(modelId, runtimeHost('ollama'))
+    if (providerId === 'ollama') {
+      const live = await ollamaServedContext(modelId, runtimeHost('ollama'))
+      return live ?? (configured || OLLAMA_DEFAULT_CONTEXT)
+    }
     if (providerId === 'lmstudio') {
       return (
         useLocalRuntimes.getState().runtimes.lmstudio.models.find((m) => m.id === modelId)
-          ?.contextLength ?? 0
+          ?.contextLength ?? configured
       )
     }
   } catch {

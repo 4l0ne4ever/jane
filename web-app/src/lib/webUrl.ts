@@ -7,5 +7,4 @@ export const hostOf = (url: string): string => {
   }
 }
 
-export const faviconForUrl = (url: string): string =>
-  `https://www.google.com/s2/favicons?domain=${hostOf(url)}&sz=64`
+export const faviconForUrl = (_url: string): string => ''

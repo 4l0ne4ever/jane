@@ -95,7 +95,7 @@ export function AssistantModelPicker({
                 <img src={getProviderLogo(value.provider)} alt="" className="size-4 shrink-0 rounded-sm" />
               )}
               <span className={cn('truncate', !current && 'text-muted-foreground')}>
-                {current ? current.name : t('assistants:modelAuto')}
+                {current ? current.name : missing && value ? value.id : t('assistants:modelAuto')}
               </span>
             </span>
             <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />

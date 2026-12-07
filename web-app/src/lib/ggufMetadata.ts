@@ -56,6 +56,12 @@ const SCALAR_SIZE: Record<number, number> = {
   [T.F64]: 8,
 }
 
+const UTF8_DECODER = new TextDecoder()
+const MAX_KV_COUNT = 100_000
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
+const ARCH_CACHE_KEY = 'jane-gguf-arch-cache-v1'
+const MAX_ARCH_CACHE_ENTRIES = 80
+
 class NeedMoreBytes extends Error {}
 
 class Reader {
@@ -65,6 +71,9 @@ class Reader {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   }
   private need(n: number) {
+    if (!Number.isSafeInteger(n) || n < 0) {
+      throw new Error(`Invalid GGUF length ${n}`)
+    }
     if (this.offset + n > this.bytes.byteLength) throw new NeedMoreBytes()
   }
   skip(n: number) {
@@ -81,12 +90,15 @@ class Reader {
     this.need(8)
     const v = this.view.getBigUint64(this.offset, true)
     this.offset += 8
+    if (v > MAX_SAFE_BIGINT) {
+      throw new Error(`GGUF u64 value exceeds safe integer range: ${v}`)
+    }
     return Number(v)
   }
   string() {
     const len = this.u64()
     this.need(len)
-    const s = new TextDecoder().decode(this.bytes.subarray(this.offset, this.offset + len))
+    const s = UTF8_DECODER.decode(this.bytes.subarray(this.offset, this.offset + len))
     this.offset += len
     return s
   }
@@ -142,6 +154,9 @@ export function parseGgufHeader(bytes: Uint8Array): Map<string, Value> {
   if (version < 2) throw new Error(`GGUF v${version} is not supported`)
   r.u64() // tensor count
   const kvCount = r.u64()
+  if (kvCount > MAX_KV_COUNT) {
+    throw new Error(`GGUF kvCount ${kvCount} exceeds safety limit`)
+  }
   const out = new Map<string, Value>()
 
   for (let i = 0; i < kvCount; i++) {
@@ -178,7 +193,13 @@ function skipArray(r: Reader, elemType: number, count: number) {
   } else if (elemType === T.ARRAY) {
     throw new Error('Nested GGUF arrays are not supported')
   } else {
-    r.skip(SCALAR_SIZE[elemType] * count)
+    const size = SCALAR_SIZE[elemType]
+    if (!size) throw new Error(`Unknown GGUF array element type ${elemType}`)
+    const total = size * count
+    if (!Number.isSafeInteger(total)) {
+      throw new Error(`GGUF array byte length overflow (${count} * ${size})`)
+    }
+    r.skip(total)
   }
 }
 
@@ -212,7 +233,34 @@ export function archFromHeader(kv: Map<string, Value>): GgufArch | null {
 }
 
 const CHUNKS = [512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024]
-const CACHE_PREFIX = 'jane-gguf-arch:'
+
+function readCachedArch(url: string): GgufArch | null {
+  try {
+    const raw = localStorage.getItem(ARCH_CACHE_KEY)
+    if (!raw) return null
+    const map = JSON.parse(raw) as Record<string, GgufArch>
+    return map[url] ?? null
+  } catch {
+    return null
+  }
+}
+
+function writeCachedArch(url: string, arch: GgufArch): void {
+  try {
+    const raw = localStorage.getItem(ARCH_CACHE_KEY)
+    const map: Record<string, GgufArch> = raw ? (JSON.parse(raw) as Record<string, GgufArch>) : {}
+    delete map[url]
+    map[url] = arch
+    const keys = Object.keys(map)
+    while (keys.length > MAX_ARCH_CACHE_ENTRIES) {
+      const oldest = keys.shift()
+      if (oldest) delete map[oldest]
+    }
+    localStorage.setItem(ARCH_CACHE_KEY, JSON.stringify(map))
+  } catch {
+    /* storage unavailable or quota */
+  }
+}
 
 async function fetchRange(url: string, end: number, signal?: AbortSignal) {
   const res = await fetchTauri(url, {
@@ -220,7 +268,47 @@ async function fetchRange(url: string, end: number, signal?: AbortSignal) {
     signal,
   })
   if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`)
-  return new Uint8Array(await res.arrayBuffer())
+  // Guard against servers/CDNs that ignore Range and return 200 OK with a
+  // multi-gigabyte file: stream only up to `end` bytes and cancel immediately.
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let received = 0
+    try {
+      while (received < end) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (!value || value.byteLength === 0) continue
+        const remaining = end - received
+        if (value.byteLength > remaining) {
+          chunks.push(value.subarray(0, remaining))
+          received += remaining
+          break
+        }
+        chunks.push(value)
+        received += value.byteLength
+      }
+    } finally {
+      try {
+        await reader.cancel()
+      } catch {
+        /* already closed */
+      }
+    }
+    const merged = new Uint8Array(received)
+    let offset = 0
+    for (const c of chunks) {
+      merged.set(c, offset)
+      offset += c.byteLength
+    }
+    return merged
+  }
+  const contentLength = Number(res.headers.get('content-length') ?? 0)
+  if (res.status !== 206 && contentLength > end) {
+    throw new Error(`Range request ignored (content-length ${contentLength} > ${end})`)
+  }
+  const buf = new Uint8Array(await res.arrayBuffer())
+  return buf.byteLength > end ? buf.subarray(0, end) : buf
 }
 
 /**
@@ -231,23 +319,13 @@ export async function fetchGgufArch(
   url: string,
   signal?: AbortSignal
 ): Promise<GgufArch | null> {
-  try {
-    const cached = localStorage.getItem(CACHE_PREFIX + url)
-    if (cached) return JSON.parse(cached) as GgufArch
-  } catch {
-    /* storage unavailable */
-  }
+  const cached = readCachedArch(url)
+  if (cached) return cached
   for (const size of CHUNKS) {
     try {
       const bytes = await fetchRange(url, size, signal)
       const arch = archFromHeader(parseGgufHeader(bytes))
-      if (arch) {
-        try {
-          localStorage.setItem(CACHE_PREFIX + url, JSON.stringify(arch))
-        } catch {
-          /* quota */
-        }
-      }
+      if (arch) writeCachedArch(url, arch)
       return arch
     } catch (error) {
       if (error instanceof NeedMoreBytes) continue
@@ -292,23 +370,13 @@ export async function fetchHfConfigArch(
   url: string,
   signal?: AbortSignal
 ): Promise<GgufArch | null> {
-  try {
-    const cached = localStorage.getItem(CACHE_PREFIX + url)
-    if (cached) return JSON.parse(cached) as GgufArch
-  } catch {
-    /* storage unavailable */
-  }
+  const cached = readCachedArch(url)
+  if (cached) return cached
   try {
     const res = await fetchTauri(url, { signal })
     if (!res.ok) return null
     const arch = archFromHfConfig((await res.json()) as Record<string, unknown>)
-    if (arch) {
-      try {
-        localStorage.setItem(CACHE_PREFIX + url, JSON.stringify(arch))
-      } catch {
-        /* quota */
-      }
-    }
+    if (arch) writeCachedArch(url, arch)
     return arch
   } catch (error) {
     if (signal?.aborted) throw error

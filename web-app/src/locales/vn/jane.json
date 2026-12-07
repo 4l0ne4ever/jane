@@ -38,15 +38,15 @@
     "ollamaLibraryPlaceholder": "Gõ tên model, ví dụ qwen, llama, gemma",
     "pull": "Tải",
     "suggestions": "Gợi ý phổ biến",
-    "downloads": "Đang tải xuống",
+    "downloads": "Tải xuống",
     "downloading": "Đang tải",
     "done": "Xong",
     "failed": "Lỗi",
     "cancelled": "Đã huỷ",
     "cancel": "Huỷ",
     "dismiss": "Ẩn",
-    "needsRunning": "Hãy mở {{name}} trước",
-    "loaded": "Đang nạp",
+    "needsRunning": "Hãy khởi động {{name}} trước",
+    "loaded": "Đã nạp",
     "downloadsCount": "{{n}} lượt tải",
     "embedding": "Model nhúng",
     "openHub": "Tìm model trong Hub →",
@@ -63,7 +63,7 @@
     "manage": "Cài đặt",
     "builtInDesc": {
       "llamacpp": "Chạy model GGUF trên GPU (Metal, Vulkan hoặc CUDA) hoặc CPU. Model tải từ Hub sẽ nằm ở đây.",
-      "mlx": "Engine của Apple cho chip Apple. Chạy model MLX, thường nhanh hơn GGUF trên chip M. Chọn model MLX trong Hub."
+      "mlx": "Engine của Apple cho chip Apple Silicon. Chạy model MLX, thường nhanh hơn GGUF trên chip M. Chọn model MLX trong Hub."
     },
     "more": "+{{n}} model khác",
     "downloadStarted": "Đang tải {{model}} về {{name}}. Xem tiến độ ở mục \"Đang tải xuống\".",
@@ -212,7 +212,7 @@
   },
   "tools": {
     "title": "Công cụ AI trên máy",
-    "body": "Chỉ chọn cài cái bạn cần, không bắt buộc cái nào. Mỗi công cụ cài riêng, và có thể cài sau ở mục \"Ollama & LM Studio\".",
+    "body": "Chỉ chọn cài cái bạn cần, không bắt buộc cái nào. Mỗi công cụ cài riêng, và có thể cài sau ở mục \"Engine\".",
     "later": "Không bắt buộc. Engine tích hợp của Jane vẫn chạy được khi không có chúng.",
     "checking": "Đang kiểm tra…",
     "installed": "Đã cài",

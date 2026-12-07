@@ -41,6 +41,7 @@ export function HubWebSearch({
     if (!active) {
       setHits([])
       setError(null)
+      setLoading(false)
       return
     }
     const controller = new AbortController()
@@ -51,6 +52,7 @@ export function HubWebSearch({
       withMlx ? searchHuggingFace(q, 'mlx', controller.signal, 8) : Promise.resolve([]),
     ])
       .then(([gguf, mlx]) => {
+        if (controller.signal.aborted) return
         const merged = [...gguf, ...mlx].sort((a, b) => b.downloads - a.downloads)
         setHits(merged)
       })
@@ -60,7 +62,10 @@ export function HubWebSearch({
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      setLoading(false)
+    }
   }, [q, active, withMlx])
 
   if (!active) return null
@@ -79,52 +84,54 @@ export function HubWebSearch({
       {!loading && !error && shown.length === 0 && (
         <p className="text-sm text-muted-foreground">{t('jane:hubSearch.none', { query: q })}</p>
       )}
-      <ul className="flex flex-col divide-y divide-border/50 rounded-lg border bg-card">
-        {shown.map((hit) => {
-          const [owner, name] = hit.id.split('/')
-          return (
-            <li key={hit.id}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-accent/50"
-                onClick={() =>
-                  navigate({
-                    to: route.hub.model,
-                    params: { modelId: name ?? hit.id },
-                    search: { repo: hit.id },
-                  })
-                }
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm text-foreground" title={hit.id}>
-                    {name ?? hit.id}
-                  </div>
-                  <div className="truncate text-xs text-muted-foreground">{owner}</div>
-                </div>
-                <span
-                  className={cn(
-                    'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium uppercase',
-                    hit.format === 'mlx'
-                      ? 'bg-purple-500/10 text-purple-700 dark:text-purple-300'
-                      : 'bg-secondary text-muted-foreground'
-                  )}
+      {shown.length > 0 && (
+        <ul className="flex flex-col divide-y divide-border/50 rounded-lg border bg-card">
+          {shown.map((hit) => {
+            const [owner, name] = hit.id.split('/')
+            return (
+              <li key={hit.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-accent/50"
+                  onClick={() =>
+                    navigate({
+                      to: route.hub.model,
+                      params: { modelId: name ?? hit.id },
+                      search: { repo: hit.id },
+                    })
+                  }
                 >
-                  {hit.format}
-                </span>
-                <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
-                  <Download className="size-3" />
-                  {compact.format(hit.downloads)}
-                </span>
-                <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
-                  <Heart className="size-3" />
-                  {compact.format(hit.likes)}
-                </span>
-                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm text-foreground" title={hit.id}>
+                      {name ?? hit.id}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{owner}</div>
+                  </div>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium uppercase',
+                      hit.format === 'mlx'
+                        ? 'bg-purple-500/10 text-purple-700 dark:text-purple-300'
+                        : 'bg-secondary text-muted-foreground'
+                    )}
+                  >
+                    {hit.format}
+                  </span>
+                  <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
+                    <Download className="size-3" />
+                    {compact.format(hit.downloads)}
+                  </span>
+                  <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
+                    <Heart className="size-3" />
+                    {compact.format(hit.likes)}
+                  </span>
+                  <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </section>
   )
 }

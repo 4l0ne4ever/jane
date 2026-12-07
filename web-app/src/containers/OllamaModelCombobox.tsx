@@ -71,14 +71,20 @@ export function OllamaModelCombobox({
   // Tags: once the name is settled ("qwen3:").
   useEffect(() => {
     setTags(null)
-    if (!baseName) return
+    if (!baseName) {
+      setLoading(false)
+      return
+    }
     const controller = new AbortController()
     setLoading(true)
     fetchOllamaTags(baseName, controller.signal)
       .then((r) => !controller.signal.aborted && setTags(r))
       .catch(() => !controller.signal.aborted && setTags([]))
       .finally(() => !controller.signal.aborted && setLoading(false))
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      setLoading(false)
+    }
   }, [baseName])
 
   const options: Option[] = useMemo(() => {

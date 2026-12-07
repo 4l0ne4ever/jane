@@ -28,7 +28,7 @@ ${StrLoc}
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
-!define MANUFACTURER "Menlo Research Pte. Ltd."
+!define MANUFACTURER "Jane"
 !define PRODUCTNAME "jan_productname"
 !define VERSION "jan_version"
 !define VERSIONWITHBUILD "jan_build"
@@ -55,7 +55,7 @@ ${StrLoc}
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}"
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
-!define UNINSTALLERSIGNCOMMAND "$\"powershell$\" $\"-ExecutionPolicy$\" $\"Bypass$\" $\"-File$\" $\"./sign.ps1$\" $\"%1$\""
+!define UNINSTALLERSIGNCOMMAND ""
 !define ESTIMATEDSIZE "793795"
 !define STARTMENUFOLDER ""
 !define VCREDIST_URL "https://aka.ms/vs/17/release/vc_redist.x64.exe"

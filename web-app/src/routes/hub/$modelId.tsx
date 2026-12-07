@@ -46,7 +46,7 @@ const VARIANTS_PREVIEW = 8
 export const Route = createFileRoute('/hub/$modelId')({
   component: HubModelDetailContent,
   validateSearch: (search: Record<string, unknown>): SearchParams => ({
-    repo: search.repo as SearchParams['repo'],
+    repo: typeof search.repo === 'string' ? search.repo : '',
   }),
 })
 
@@ -59,8 +59,10 @@ function HubModelDetailContent() {
   const ensureSources = useModelSources((s) => s.ensureSources)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const search = useSearch({ from: Route.id as any })
+  const repoParam = typeof search?.repo === 'string' ? search.repo : ''
   const { getProviderByName } = useModelProvider()
   const llamaProvider = getProviderByName('llamacpp')
+  const mlxProvider = getProviderByName('mlx')
   const {
     downloads,
     localDownloadingModels,
@@ -69,6 +71,7 @@ function HubModelDetailContent() {
   } = useDownloadStore()
   const serviceHub = useServiceHub()
   const [repoData, setRepoData] = useState<CatalogModel | undefined>()
+  const [isLoadingRepo, setIsLoadingRepo] = useState(true)
 
   // State for README content
   const [readmeContent, setReadmeContent] = useState<string>('')
@@ -79,21 +82,30 @@ function HubModelDetailContent() {
     void ensureSources()
   }, [ensureSources])
 
-  const fetchRepo = useCallback(async () => {
-    const repoInfo = await serviceHub
-      .models()
-      .fetchHuggingFaceRepo(search.repo || modelId, huggingfaceToken)
-    if (repoInfo) {
-      const repoDetail = serviceHub
-        .models()
-        .convertHfRepoToCatalogModel(repoInfo)
-      setRepoData(repoDetail || undefined)
-    }
-  }, [serviceHub, modelId, search, huggingfaceToken])
-
   useEffect(() => {
-    fetchRepo()
-  }, [modelId, fetchRepo])
+    let cancelled = false
+    setRepoData(undefined)
+    setIsLoadingRepo(true)
+    serviceHub
+      .models()
+      .fetchHuggingFaceRepo(repoParam || modelId, huggingfaceToken)
+      .then((repoInfo) => {
+        if (cancelled || !repoInfo) return
+        const repoDetail = serviceHub
+          .models()
+          .convertHfRepoToCatalogModel(repoInfo)
+        setRepoData(repoDetail || undefined)
+      })
+      .catch((error) => {
+        if (!cancelled) console.error('Failed to fetch Hugging Face repo:', error)
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingRepo(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [serviceHub, modelId, repoParam, huggingfaceToken])
   // Find the model data from sources
   const modelData = useMemo(() => {
     return sources.find((model) => model.model_name === modelId) ?? repoData
@@ -121,19 +133,20 @@ function HubModelDetailContent() {
 
   // Handle model use
   const handleUseModel = useCallback(
-    (modelId: string) => {
+    (selectedModelId: string) => {
+      const provider = modelData?.is_mlx ? 'mlx' : 'llamacpp'
       navigate({
         to: route.home,
         params: {},
         search: {
           threadModel: {
-            id: modelId,
-            provider: 'llamacpp',
+            id: selectedModelId,
+            provider,
           },
         },
       })
     },
-    [navigate]
+    [navigate, modelData?.is_mlx]
   )
 
   // Format the date
@@ -185,32 +198,46 @@ function HubModelDetailContent() {
 
   // Fetch README content when modelData.readme is available
   useEffect(() => {
-    if (modelData?.readme) {
-      setIsLoadingReadme(true)
-      // Try fetching without headers first
-      // There is a weird issue where this HF link will return error when access public repo with auth header
-      fetch(modelData.readme)
-        .then((response) => {
-          if (!response.ok && huggingfaceToken && modelData?.readme) {
-            // Retry with Authorization header if first fetch failed
-            return fetch(modelData.readme, {
-              headers: {
-                Authorization: `Bearer ${huggingfaceToken}`,
-              },
-            })
-          }
-          return response
-        })
-        .then((response) => response.text())
-        .then((content) => {
+    const readmeUrl = modelData?.readme
+    setReadmeContent('')
+    if (!readmeUrl) {
+      setIsLoadingReadme(false)
+      return
+    }
+    const controller = new AbortController()
+    setIsLoadingReadme(true)
+    // Try fetching without headers first
+    // There is a weird issue where this HF link will return error when access public repo with auth header
+    fetch(readmeUrl, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok && huggingfaceToken) {
+          // Retry with Authorization header if first fetch failed
+          return fetch(readmeUrl, {
+            signal: controller.signal,
+            headers: {
+              Authorization: `Bearer ${huggingfaceToken}`,
+            },
+          })
+        }
+        return response
+      })
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        return response.text()
+      })
+      .then((content) => {
+        if (!controller.signal.aborted) {
           setReadmeContent(content)
           setIsLoadingReadme(false)
-        })
-        .catch((error) => {
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
           console.error('Failed to fetch README:', error)
           setIsLoadingReadme(false)
-        })
-    }
+        }
+      })
+    return () => controller.abort()
   }, [modelData?.readme, huggingfaceToken])
 
   if (!modelData) {
@@ -218,17 +245,19 @@ function HubModelDetailContent() {
       <div className="flex flex-col h-svh w-full">
         <HeaderPage>
           <Button
-          onClick={() => navigate({ to: route.hub.index })}
-          aria-label="Go back"
-          variant="ghost"
-          size="sm"
-        >
-          <IconArrowLeft size={18} className="text-muted-foreground" />
-          <span className="text-foreground">Back to Hub</span>
-        </Button>
+            onClick={() => navigate({ to: route.hub.index })}
+            aria-label={t('common:back')}
+            variant="ghost"
+            size="sm"
+          >
+            <IconArrowLeft size={18} className="text-muted-foreground" />
+            <span className="text-foreground">{t('common:hub')}</span>
+          </Button>
         </HeaderPage>
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-muted-foreground">Model not found</p>
+          <p className="text-muted-foreground">
+            {isLoadingRepo ? t('common:loading') : t('hub:noModels')}
+          </p>
         </div>
       </div>
     )
@@ -351,16 +380,19 @@ function HubModelDetailContent() {
                           downloadProcesses.find(
                             (e) => e.id === variant.model_id
                           )?.progress || 0
-                        const isDownloaded = llamaProvider?.models.some(
-                          (m: { id: string }) => m.id === variant.model_id
+                        const activeProvider = modelData.is_mlx ? mlxProvider : llamaProvider
+                        const isDownloaded = activeProvider?.models.some(
+                          (m: { id: string }) =>
+                            m.id === variant.model_id ||
+                            m.id === `${modelData.developer}/${variant.model_id}`
                         )
 
                         // Extract format from model_id
-                        const format = variant.model_id
-                          .toLowerCase()
-                          .includes('tensorrt')
-                          ? 'TensorRT'
-                          : 'GGUF'
+                        const format = modelData.is_mlx
+                          ? 'MLX'
+                          : variant.model_id.toLowerCase().includes('tensorrt')
+                            ? 'TensorRT'
+                            : 'GGUF'
 
                         // Extract version name (remove format suffix)
                         const versionName = variant.model_id
@@ -369,15 +401,25 @@ function HubModelDetailContent() {
                           .replace(/_TensorRT$/i, '')
                           .replace(/-TensorRT$/i, '')
 
+                        const isRowSelected =
+                          variant.model_id ===
+                          (selectedVariantId ?? recommendedVariant?.id)
+
                         return (
                           <tr
                             key={variant.model_id}
+                            tabIndex={0}
+                            aria-selected={isRowSelected}
                             onClick={() => setSelectedVariantId(variant.model_id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                setSelectedVariantId(variant.model_id)
+                              }
+                            }}
                             className={cn(
                               'border-b border-border cursor-pointer transition-colors hover:bg-secondary/40',
-                              variant.model_id ===
-                                (selectedVariantId ?? recommendedVariant?.id) &&
-                                'bg-secondary/60'
+                              isRowSelected && 'bg-secondary/60'
                             )}
                           >
                             <td className="py-3 px-2">

@@ -86,11 +86,11 @@ export function suggestKnownOllamaModels(query: string, limit = 8): OllamaLibrar
 
 const decode = (s: string) =>
   s
-    .replace(/&amp;/g, '&')
     .replace(/&#39;|&#x27;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -103,7 +103,9 @@ export function parseOllamaSearch(html: string): OllamaLibraryModel[] {
   const seen = new Set<string>()
   const chunks = html.split('href="/library/').slice(1)
   for (const chunk of chunks) {
-    const name = chunk.slice(0, chunk.indexOf('"'))
+    const quote = chunk.indexOf('"')
+    if (quote === -1) continue
+    const name = chunk.slice(0, quote)
     if (!name || name.includes(':') || name.includes('/') || seen.has(name)) continue
     seen.add(name)
     const end = chunk.indexOf('</a>')
@@ -133,7 +135,9 @@ export function parseOllamaTags(html: string, model: string): OllamaLibraryTag[]
   let i = html.indexOf(prefix)
   while (i !== -1) {
     const start = i + 'href="/library/'.length
-    const name = html.slice(start, html.indexOf('"', start))
+    const quote = html.indexOf('"', start)
+    if (quote === -1) break
+    const name = html.slice(start, quote)
     const next = html.indexOf(prefix, start)
     if (!seen.has(name)) {
       seen.add(name)
@@ -152,36 +156,71 @@ async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
   return res.text()
 }
 
+const MAX_CACHE_ENTRIES = 100
 const searchCache = new Map<string, Promise<OllamaLibraryModel[]>>()
 const tagsCache = new Map<string, Promise<OllamaLibraryTag[]>>()
 
-function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>) {
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(v)
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(e)
+      }
+    )
+  })
+}
+
+function cached<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+  signal?: AbortSignal
+) {
   let p = cache.get(key)
   if (!p) {
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
     p = load().catch((e) => {
       cache.delete(key)
       throw e
     })
     cache.set(key, p)
   }
-  return p
+  return raceAbort(p, signal)
 }
 
 export function searchOllamaLibrary(query: string, signal?: AbortSignal) {
   const q = query.trim().toLowerCase()
-  return cached(searchCache, q, async () =>
-    parseOllamaSearch(
-      await fetchText(`https://ollama.com/search?${new URLSearchParams({ q })}`, signal)
-    )
+  return cached(
+    searchCache,
+    q,
+    async () =>
+      parseOllamaSearch(await fetchText(`https://ollama.com/search?${new URLSearchParams({ q })}`)),
+    signal
   )
 }
 
 export function fetchOllamaTags(model: string, signal?: AbortSignal) {
   const m = model.trim().toLowerCase()
-  return cached(tagsCache, m, async () =>
-    parseOllamaTags(
-      await fetchText(`https://ollama.com/library/${encodeURIComponent(m)}/tags`, signal),
-      m
-    )
+  return cached(
+    tagsCache,
+    m,
+    async () =>
+      parseOllamaTags(
+        await fetchText(`https://ollama.com/library/${encodeURIComponent(m)}/tags`),
+        m
+      ),
+    signal
   )
 }

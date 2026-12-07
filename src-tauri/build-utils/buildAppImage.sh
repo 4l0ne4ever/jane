@@ -11,9 +11,9 @@ mkdir -p ./.cache/build-tools
 wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O "${APPIMAGETOOL}" || { echo "Failed to download appimagetool."; exit 1; }
 chmod +x "${APPIMAGETOOL}"
 
-# Tauri names the AppDir after productName (Jane, Jan-nightly, ...), so take
-# the one it produced instead of guessing the name.
-APP_DIR=$(find ./src-tauri/target/release/bundle/appimage -maxdepth 1 -type d -name '*.AppDir' | head -1)
+# Tauri names the AppDir after productName (Jane, Jane-nightly, ...), so take
+# the most recently built one instead of an arbitrary find match.
+APP_DIR=$(ls -dt ./src-tauri/target/release/bundle/appimage/*.AppDir 2>/dev/null | head -1)
 if [ -z "$APP_DIR" ]; then
     echo "No .AppDir under src-tauri/target/release/bundle/appimage."
     exit 1
@@ -50,4 +50,11 @@ echo $APP_IMAGE
 rm -f $APP_IMAGE
 
 # repackage appimage with additional resources
-"${APPIMAGETOOL}" $APP_DIR $APP_IMAGE
+"${APPIMAGETOOL}" "$APP_DIR" "$APP_IMAGE"
+
+# Repackaging invalidates the .sig produced by `tauri build`; re-sign the
+# final AppImage whenever the Tauri signing key is configured.
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+    rm -f "${APP_IMAGE}.sig"
+    yarn tauri signer sign "$APP_IMAGE"
+fi

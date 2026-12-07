@@ -25,6 +25,14 @@ describe('prepareReadme', () => {
     const md = '# T\n[a](https://x.y/z) [b](#usage) ![c](https://img.shields.io/badge/x)'
     expect(prepareReadme(md, URL)).toBe('[a](https://x.y/z) [b](#usage) ![c](https://img.shields.io/badge/x)')
   })
+
+  it('strips dangerous URI schemes and does not throw on malformed URLs', () => {
+    const md = '[xss](javascript:alert(1)) <a href="data:text/html,hi">x</a> [bad](http://[::1)'
+    const out = prepareReadme(md, URL)
+    expect(out).not.toContain('javascript:')
+    expect(out).not.toContain('data:text/html')
+    expect(() => prepareReadme('[x](relative.md)', 'not-a-valid-base')).not.toThrow()
+  })
 })
 
 describe('plainTextPreview', () => {

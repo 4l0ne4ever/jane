@@ -1,10 +1,10 @@
 [package]
 name = "jan-cli"
-version = "0.8.8"
-description = "Headless CLI for Jan: chat with remote AI models in an interactive agent console."
-authors = ["Jan <service@jan.ai>"]
+version = "0.9.1"
+description = "Headless CLI for Jane: chat with AI models in an interactive agent console."
+authors = ["Jane Contributors"]
 license = "Apache-2.0"
-repository = "https://github.com/janhq/jan"
+repository = "https://github.com/4l0ne4ever/jane"
 edition = "2021"
 # Matches ../Cargo.toml: `agent-client-protocol` (behind `jan acp`) needs 1.88.
 rust-version = "1.88"

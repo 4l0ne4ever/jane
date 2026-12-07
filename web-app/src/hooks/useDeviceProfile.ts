@@ -36,6 +36,7 @@ interface DeviceProfileState {
 }
 
 const BENCHMARK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+let benchmarkScheduled = false
 
 /** Changes when RAM, CPU or GPUs change, so a new machine gets measured anew. */
 export function hardwareFingerprint(hw: HardwareData): string {
@@ -60,28 +61,32 @@ export const useDeviceProfile = create<DeviceProfileState>()(
       runBenchmark: async () => {
         if (get().running) return
         set({ running: true })
-        let cpu: number | null = null
         try {
-          cpu = benchmarkMemoryBandwidth()
-        } catch (error) {
-          // Allocation can fail on a low-memory machine; fall back to specs.
-          console.warn('Memory benchmark failed', error)
+          let cpu: number | null = null
+          try {
+            cpu = benchmarkMemoryBandwidth()
+          } catch (error) {
+            // Allocation can fail on a low-memory machine; fall back to specs.
+            console.warn('Memory benchmark failed', error)
+          }
+          const gpu = await benchmarkGpuBandwidth().catch(() => null)
+          const hw = useHardware.getState().hardwareData
+          const changed = get().benchmarkedOn !== hardwareFingerprint(hw)
+          set({
+            cpuBenchmarkGbps: cpu,
+            gpuBenchmarkGbps: gpu,
+            benchmarkedAt: Date.now(),
+            benchmarkedOn: hardwareFingerprint(hw),
+            // Calibration learned on other hardware does not transfer.
+            ...(changed ? { calibration: 1, calibrationSamples: 0 } : {}),
+          })
+        } finally {
+          set({ running: false })
         }
-        const gpu = await benchmarkGpuBandwidth()
-        const hw = useHardware.getState().hardwareData
-        const changed = get().benchmarkedOn !== hardwareFingerprint(hw)
-        set({
-          cpuBenchmarkGbps: cpu,
-          gpuBenchmarkGbps: gpu,
-          benchmarkedAt: Date.now(),
-          benchmarkedOn: hardwareFingerprint(hw),
-          running: false,
-          // Calibration learned on other hardware does not transfer.
-          ...(changed ? { calibration: 1, calibrationSamples: 0 } : {}),
-        })
       },
 
       ensureBenchmark: () => {
+        if (benchmarkScheduled || get().running) return
         const { benchmarkedAt, benchmarkedOn } = get()
         const hw = useHardware.getState().hardwareData
         const fresh =
@@ -89,7 +94,11 @@ export const useDeviceProfile = create<DeviceProfileState>()(
           Date.now() - benchmarkedAt < BENCHMARK_MAX_AGE_MS &&
           (!hw.total_memory || benchmarkedOn === hardwareFingerprint(hw))
         if (fresh) return
-        const run = () => void get().runBenchmark()
+        benchmarkScheduled = true
+        const run = () => {
+          benchmarkScheduled = false
+          void get().runBenchmark()
+        }
         if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
           window.requestIdleCallback(run, { timeout: 5000 })
         } else {

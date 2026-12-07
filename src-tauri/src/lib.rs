@@ -55,10 +55,6 @@ macro_rules! invoke_commands_with_extras {
         core::filesystem::asset_scope::asset_scope_allow_folder,
         // App configuration commands
         core::app::commands::get_app_configurations,
-        core::local_tools::commands::detect_local_tools,
-        core::local_tools::commands::install_local_tool,
-        core::local_tools::commands::start_local_tool,
-        core::local_tools::commands::delete_lmstudio_model,
         core::app::commands::get_user_home_path,
         core::app::commands::update_app_configuration,
         core::app::commands::get_jan_data_folder_path,
@@ -491,9 +487,13 @@ pub fn run() {
         ));
     }
 
-    // Desktop: include updater commands
+    // Desktop: include local_tools and updater commands
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let app_builder = app_builder.invoke_handler(invoke_commands_with_extras![
+        core::local_tools::commands::detect_local_tools,
+        core::local_tools::commands::install_local_tool,
+        core::local_tools::commands::start_local_tool,
+        core::local_tools::commands::delete_lmstudio_model,
         // Custom updater commands (desktop only)
         core::updater::commands::check_for_app_updates,
         core::updater::commands::is_update_available,

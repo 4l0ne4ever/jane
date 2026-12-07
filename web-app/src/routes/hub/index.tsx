@@ -63,7 +63,7 @@ type SearchParams = {
 export const Route = createFileRoute(route.hub.index as any)({
   component: HubContent,
   validateSearch: (search: Record<string, unknown>): SearchParams => ({
-    repo: search.repo as SearchParams['repo'],
+    repo: typeof search.repo === 'string' ? search.repo : '',
     tag: isModelTagFilter(search.tag) ? search.tag : undefined,
   }),
 })
@@ -132,6 +132,25 @@ function HubContent() {
       ? [initialTag as Capability]
       : []
   )
+  useEffect(() => {
+    if (!initialTag) return
+    if ((USE_CASES as readonly string[]).includes(initialTag)) {
+      setUseCaseFilter(initialTag as UseCase)
+    } else if ((CAPABILITIES as readonly string[]).includes(initialTag)) {
+      setCapabilityFilter((prev) =>
+        prev.includes(initialTag as Capability) ? prev : [...prev, initialTag as Capability]
+      )
+    }
+  }, [initialTag])
+  const providers = useModelProvider((s) => s.providers)
+  const hfFetchSeqRef = useRef(0)
+  useEffect(() => {
+    return () => {
+      if (addModelSourceTimeoutRef.current) {
+        clearTimeout(addModelSourceTimeoutRef.current)
+      }
+    }
+  }, [])
   const applyTag = useCallback((tag: ModelTagFilter) => {
     scrollToTop()
     if ((USE_CASES as readonly string[]).includes(tag)) {
@@ -234,29 +253,20 @@ function HubContent() {
     }
     // Apply downloaded filter
     if (showOnlyDownloaded) {
+      const llamaModels = providers.find((p) => p.provider === 'llamacpp')?.models ?? []
+      const mlxModels = providers.find((p) => p.provider === 'mlx')?.models ?? []
       filtered = filtered
         ?.map((model) => ({
           ...model,
           quants: model.quants?.filter((variant) => {
             // Check both direct match and with developer prefix (like DownloadButton does)
-            const isLlamaCppDownloaded = useModelProvider
-              .getState()
-              .getProviderByName('llamacpp')
-              ?.models.some(
-                (m: { id: string }) =>
-                  m.id === variant.model_id ||
-                  m.id === `${model.developer}/${sanitizeModelId(variant.model_id)}`
-              )
-
-            const isMlxDownloaded = useModelProvider
-              .getState()
-              .getProviderByName('mlx')
-              ?.models.some(
-                (m: { id: string }) =>
-                  m.id === variant.model_id ||
-                  m.id === `${model.developer}/${sanitizeModelId(variant.model_id)}`
-              )
-
+            const prefixed = `${model.developer}/${sanitizeModelId(variant.model_id)}`
+            const isLlamaCppDownloaded = llamaModels.some(
+              (m: { id: string }) => m.id === variant.model_id || m.id === prefixed
+            )
+            const isMlxDownloaded = mlxModels.some(
+              (m: { id: string }) => m.id === variant.model_id || m.id === prefixed
+            )
             return isLlamaCppDownloaded || isMlxDownloaded
           }),
         }))
@@ -297,6 +307,7 @@ function HubContent() {
     capabilityFilter,
     hardwareData,
     measuredProfile,
+    providers,
   ])
 
   // Dynamic estimate size based on model state
@@ -357,11 +368,13 @@ function HubContent() {
       clearTimeout(addModelSourceTimeoutRef.current)
     }
 
+    const seq = ++hfFetchSeqRef.current
     addModelSourceTimeoutRef.current = setTimeout(async () => {
       try {
         const repoInfo = await serviceHub
           .models()
           .fetchHuggingFaceRepo(searchValue, huggingfaceToken)
+        if (seq !== hfFetchSeqRef.current) return
         if (repoInfo) {
           const catalogModel = serviceHub
             .models()
@@ -378,9 +391,13 @@ function HubContent() {
           }
         }
       } catch (error) {
-        console.error('Error fetching repository info:', error)
+        if (seq === hfFetchSeqRef.current) {
+          console.error('Error fetching repository info:', error)
+        }
       } finally {
-        setIsSearching(false)
+        if (seq === hfFetchSeqRef.current) {
+          setIsSearching(false)
+        }
       }
     }, 500)
   }
@@ -399,13 +416,15 @@ function HubContent() {
 
   const handleUseModel = useCallback(
     (modelId: string) => {
+      const mlxModels = useModelProvider.getState().getProviderByName('mlx')?.models ?? []
+      const provider = mlxModels.some((m) => m.id === modelId) ? 'mlx' : 'llamacpp'
       navigate({
         to: route.home,
         params: {},
         search: {
           threadModel: {
             id: modelId,
-            provider: 'llamacpp',
+            provider,
           },
         },
       })
@@ -623,6 +642,9 @@ function HubContent() {
               </div>
             ) : filteredModels.length === 0 ? (
               <div className="flex flex-col gap-6">
+                <div className="flex items-center gap-2 justify-end sm:hidden">
+                  {renderFilter()}
+                </div>
                 <div className="text-center text-muted-foreground">
                   {t('hub:noModels')}
                 </div>

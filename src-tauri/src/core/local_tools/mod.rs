@@ -19,6 +19,7 @@ pub mod commands;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -94,8 +95,10 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
                     out.push(PathBuf::from(local).join("Programs").join("Ollama").join(&exe));
                 }
             }
-            out.push(PathBuf::from("/usr/local/bin").join(&exe));
-            out.push(PathBuf::from("/usr/bin").join(&exe));
+            if cfg!(unix) {
+                out.push(PathBuf::from("/usr/local/bin").join(&exe));
+                out.push(PathBuf::from("/usr/bin").join(&exe));
+            }
         }
         LocalTool::Lmstudio => {
             out.push(lmstudio_home(home).join("bin").join(&exe));
@@ -109,9 +112,13 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
         }
         LocalTool::Hf => {
             out.push(home.join(".local").join("bin").join(&exe));
-            out.push(home.join(".hf-cli").join("venv").join("bin").join(&exe));
-            out.push(PathBuf::from("/opt/homebrew/bin").join(&exe));
-            out.push(PathBuf::from("/usr/local/bin").join(&exe));
+            if cfg!(windows) {
+                out.push(home.join(".hf-cli").join("venv").join("Scripts").join(&exe));
+            } else {
+                out.push(home.join(".hf-cli").join("venv").join("bin").join(&exe));
+                out.push(PathBuf::from("/opt/homebrew/bin").join(&exe));
+                out.push(PathBuf::from("/usr/local/bin").join(&exe));
+            }
         }
     }
     out
@@ -133,7 +140,11 @@ pub(crate) fn locate(tool: LocalTool, home: &Path) -> Option<PathBuf> {
 
 /// First `x.y` or `x.y.z` in a tool's version output.
 pub(crate) fn parse_version(output: &str) -> Option<String> {
-    let re = regex::Regex::new(r"\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?").ok()?;
+    static VERSION_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = VERSION_RE.get_or_init(|| {
+        regex::Regex::new(r"\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?")
+            .expect("valid version regex")
+    });
     re.find(output).map(|m| m.as_str().to_string())
 }
 
@@ -153,12 +164,11 @@ mod tests {
 
     #[test]
     fn follows_a_moved_lmstudio_home() {
-        let dir = std::env::temp_dir().join(format!("jane-lms-home-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(lmstudio_home(&dir), dir.join(".lmstudio"));
-        std::fs::write(dir.join(".lmstudio-home-pointer"), "/Volumes/Big/lmstudio\n").unwrap();
-        assert_eq!(lmstudio_home(&dir), PathBuf::from("/Volumes/Big/lmstudio"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(lmstudio_home(dir.path()), dir.path().join(".lmstudio"));
+        std::fs::write(dir.path().join(".lmstudio-home-pointer"), "/Volumes/Big/lmstudio\n")
+            .unwrap();
+        assert_eq!(lmstudio_home(dir.path()), PathBuf::from("/Volumes/Big/lmstudio"));
     }
     use super::*;
 

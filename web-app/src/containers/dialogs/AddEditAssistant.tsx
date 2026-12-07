@@ -66,7 +66,7 @@ export default function AddEditAssistant({
   const startFrom = (source: Assistant | null) => {
     setStartFromId(source?.id ?? null)
     setInstructions(source?.instructions ?? '')
-    setParams(source ? { ...source.parameters } : {})
+    setParams(source?.parameters ? structuredClone(source.parameters) : {})
     setPreferredModel(source?.preferred_model)
     if (source?.avatar && !avatar) setAvatar(source.avatar)
   }
@@ -173,7 +173,11 @@ export default function AddEditAssistant({
     setNameError(null)
     const assistant: Assistant = {
       avatar,
-      id: initialData?.id || Math.random().toString(36).substring(7),
+      id:
+        initialData?.id ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`),
       name,
       created_at: initialData?.created_at || Date.now(),
       description,

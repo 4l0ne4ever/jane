@@ -131,40 +131,13 @@ fn tracked_manifest_url() -> Option<&'static str> {
 /// Channel -> proxy URL, split out from `tracked_manifest_url` because the
 /// channel is a compile-time `option_env!` and so is always `None` under
 /// `cargo test`, which would make the mapping untestable in place.
-fn tracked_url_for(channel: Option<&str>) -> Option<&'static str> {
-    match channel {
-        Some("agent-nightly") => Some("https://apps-nightly.jan.ai/agent/update-check"),
-        _ => None,
-    }
+fn tracked_url_for(_channel: Option<&str>) -> Option<&'static str> {
+    // Upstream Jan update-check telemetry is disabled in Jane.
+    None
 }
 
-/// Fetch the manifest, preferring the proxy so the check is counted against
-/// this install rather than an IP hash. Any proxy failure -- unreachable, 403
-/// on a signing-key mismatch, garbled body -- silently falls through to the
-/// CDN, so update checks are never gated on analytics being healthy.
-async fn fetch_manifest(channel: &str, timeout: Duration) -> Result<UpdateManifest, String> {
-    let tracked = tracked_manifest_url();
-
-    // `check_for_update` caps the whole call at `timeout`, so a fallback only
-    // gets a turn if the first attempt is bounded to a share of it.
-    let attempts = if tracked.is_some() { 2 } else { 1 };
-    let client = reqwest::Client::builder()
-        .timeout(timeout / attempts)
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    if let Some(url) = tracked {
-        if let Ok(manifest) = fetch_one(&client, url, true).await {
-            return Ok(manifest);
-        }
-    }
-
-    fetch_one(
-        &client,
-        &format!("https://delta.jan.ai/{channel}/manifest.json"),
-        false,
-    )
-    .await
+async fn fetch_manifest(_channel: &str, _timeout: Duration) -> Result<UpdateManifest, String> {
+    Err("CLI auto-update is disabled in Jane".to_string())
 }
 
 /// One manifest GET. `signed` attaches the HMAC headers the analytics service

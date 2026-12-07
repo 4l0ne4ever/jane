@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { route } from '@/constants/routes'
@@ -51,11 +51,13 @@ function InstalledModelsPage() {
   const [confirm, setConfirm] = useState<InstalledModel | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
 
+  const loadSeqRef = useRef(0)
   const loadBuiltIn = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     const lists = await Promise.all(
       (['llamacpp', 'mlx'] as const).map((e) => listBuiltInModels(e).catch(() => []))
     )
-    setBuiltIn(lists.flat())
+    if (seq === loadSeqRef.current) setBuiltIn(lists.flat())
   }, [])
 
   const builtInIds = providers
@@ -72,8 +74,11 @@ function InstalledModelsPage() {
 
   const refreshAll = async () => {
     setBusy(true)
-    await Promise.all([loadBuiltIn(), refreshRuntimes()])
-    setBusy(false)
+    try {
+      await Promise.all([loadBuiltIn(), refreshRuntimes()])
+    } finally {
+      setBusy(false)
+    }
   }
 
   const all = useMemo(

@@ -13,7 +13,10 @@ export function useModelArch(source: { ggufUrl?: string; configUrl?: string }) {
       : source.configUrl
         ? fetchHfConfigArch(source.configUrl, controller.signal)
         : null
-    if (!load) return
+    if (!load) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     load
       .then((a) => !controller.signal.aborted && setArch(a))

@@ -54,13 +54,21 @@ export function kvCacheBytes(
   const dk = arch.keyLength ?? headDim
   const dv = arch.valueLength ?? headDim
   if (!dk || !dv) return null
-  const perLayerKv = Array.isArray(arch.headCountKv)
-    ? arch.headCountKv
-    : new Array(arch.blockCount).fill(arch.headCountKv ?? arch.headCount ?? 0)
+  let perLayerKv: number[]
+  if (Array.isArray(arch.headCountKv)) {
+    perLayerKv = arch.headCountKv
+  } else {
+    if (!Number.isInteger(arch.blockCount) || arch.blockCount <= 0 || arch.blockCount > 4096) {
+      return null
+    }
+    perLayerKv = new Array(arch.blockCount).fill(arch.headCountKv ?? arch.headCount ?? 0)
+  }
   // Layers with no KV heads (recurrent/SSM layers in hybrid models) cost nothing.
-  const headsTimesDims = perLayerKv.reduce((sum, h) => sum + h * (dk + dv), 0)
+  const headsTimesDims = perLayerKv.reduce((sum, h) => sum + Math.max(0, h) * (dk + dv), 0)
   if (!headsTimesDims) return null
-  return ctx * headsTimesDims * KV_BYTES_PER_ELEMENT[type]
+  const effectiveCtx =
+    arch.slidingWindow && arch.slidingWindow > 0 ? Math.min(ctx, arch.slidingWindow) : ctx
+  return effectiveCtx * headsTimesDims * KV_BYTES_PER_ELEMENT[type]
 }
 
 export function computeBufferBytes(arch: GgufArch, ubatch = DEFAULT_UBATCH): number {
@@ -98,7 +106,7 @@ export function estimateMemory(opts: {
 /** Context sizes offered to the user, capped by what the model was trained on. */
 export function contextChoices(trained?: number): number[] {
   const base = [4096, 8192, 16384, 32768, 65536, 131072]
-  if (!trained) return base.slice(0, 4)
+  if (!trained || !Number.isFinite(trained) || trained <= 0) return base.slice(0, 4)
   const choices = base.filter((c) => c <= trained)
   if (!choices.includes(trained) && trained > (choices.at(-1) ?? 0)) choices.push(trained)
   return choices.length ? choices : [trained]

@@ -78,14 +78,36 @@ const LOCAL_HEADERS = { Origin: 'tauri://localhost' }
 
 function localFetch(url: string, init: RequestInit = {}, timeoutMs = 4000) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
   const outer = init.signal
-  outer?.addEventListener('abort', () => controller.abort())
+  if (outer?.aborted) {
+    controller.abort()
+  }
+  const onAbort = () => controller.abort()
+  outer?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   return fetchTauri(url, {
     ...init,
     headers: { ...LOCAL_HEADERS, ...(init.headers ?? {}) },
     signal: controller.signal,
-  }).finally(() => clearTimeout(timer))
+  }).finally(() => {
+    clearTimeout(timer)
+    outer?.removeEventListener('abort', onAbort)
+  })
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function errorMessage(error: unknown) {
@@ -135,14 +157,18 @@ async function probeOllama(host: string): Promise<RuntimeProbe> {
   })
   // What each model can do (tool calls, images, thinking) is only in
   // /api/show; without it Jane would never offer tools to Ollama models.
-  await Promise.all(
-    models.map(async (m) => {
-      const show = await fetchOllamaShow(m.id, host)
-      if (!show) return
-      m.capabilities = show.capabilities
-      if (show.capabilities.includes('embeddings')) m.embedding = true
-    })
-  )
+  // Limit concurrency so large model libraries do not saturate Ollama's server.
+  const SHOW_CONCURRENCY = 4
+  for (let i = 0; i < models.length; i += SHOW_CONCURRENCY) {
+    await Promise.all(
+      models.slice(i, i + SHOW_CONCURRENCY).map(async (m) => {
+        const show = await fetchOllamaShow(m.id, host)
+        if (!show) return
+        m.capabilities = show.capabilities
+        if (show.capabilities.includes('embeddings')) m.embedding = true
+      })
+    )
+  }
   return { running: true, version, models }
 }
 
@@ -199,7 +225,7 @@ async function probeLmStudio(host: string): Promise<RuntimeProbe> {
   // LM Studio before 0.4 has no v1 native API; the OpenAI surface still lists
   // what is downloaded, just without sizes.
   const legacy = await localFetch(`${host}/v1/models`)
-  if (!legacy.ok) throw new Error(`HTTP ${res.status}`)
+  if (!legacy.ok) throw new Error(`HTTP ${legacy.status}`)
   const data = (await legacy.json()) as { data?: { id: string }[] }
   return {
     running: true,
@@ -255,9 +281,11 @@ export async function pullOllamaModel(
   let buffer = ''
   let lastTick = Date.now()
   let lastCompleted = 0
+  let lastEmitAt = 0
+  let lastStatus = ''
   let bytesPerSecond: number | undefined
 
-  const handleLine = (line: string) => {
+  const handleLine = (line: string, force = false) => {
     if (!line.trim()) return
     const evt = JSON.parse(line) as {
       status?: string
@@ -285,25 +313,45 @@ export async function pullOllamaModel(
       lastTick = now
       lastCompleted = completed
     }
-    onProgress({
-      status: evt.status ?? '',
-      completedBytes: completed,
-      totalBytes: total,
-      bytesPerSecond,
-    })
-  }
-
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let nl: number
-    while ((nl = buffer.indexOf('\n')) >= 0) {
-      handleLine(buffer.slice(0, nl))
-      buffer = buffer.slice(nl + 1)
+    const status = evt.status ?? ''
+    if (force || status !== lastStatus || now - lastEmitAt >= 100 || (total > 0 && completed >= total)) {
+      lastEmitAt = now
+      lastStatus = status
+      onProgress({
+        status,
+        completedBytes: completed,
+        totalBytes: total,
+        bytesPerSecond,
+      })
     }
   }
-  handleLine(buffer)
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let nl: number
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        handleLine(buffer.slice(0, nl))
+        buffer = buffer.slice(nl + 1)
+      }
+    }
+    buffer += decoder.decode()
+    handleLine(buffer, true)
+  } finally {
+    ollamaShowCache.delete(`${host}|${model}`)
+    try {
+      await reader.cancel()
+    } catch {
+      /* already closed */
+    }
+    try {
+      reader.releaseLock()
+    } catch {
+      /* already released */
+    }
+  }
 }
 
 /**
@@ -353,7 +401,7 @@ export async function downloadLmStudioModel(
 
   for (;;) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    await new Promise((r) => setTimeout(r, 1000))
+    await sleepAbortable(1000, signal)
     const s = await localFetch(
       `${host}/api/v1/models/download/status/${encodeURIComponent(job.job_id)}`,
       { signal }
@@ -451,8 +499,13 @@ export async function listGgufFiles(
   repoId: string,
   signal?: AbortSignal
 ): Promise<HfGgufFile[]> {
+  const parts = repoId.trim().split('/')
+  if (parts.length !== 2 || !parts[0] || !parts[1] || parts.some((p) => p === '.' || p === '..')) {
+    throw new Error(`Invalid Hugging Face repository ID: ${repoId}`)
+  }
+  const safeRepo = `${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`
   const res = await fetch(
-    `https://huggingface.co/api/models/${repoId}?blobs=true`,
+    `https://huggingface.co/api/models/${safeRepo}?blobs=true`,
     { signal }
   )
   if (!res.ok) throw new Error(`Hugging Face repo lookup failed (HTTP ${res.status})`)
@@ -595,13 +648,12 @@ export async function fetchOllamaArch(
 
 /**
  * The context window Ollama is serving `model` with right now (from
- * `/api/ps` while loaded), or Ollama's default when it is not loaded. Ollama
- * silently cuts prompts longer than this, so Jane trims and compacts to it.
+ * `/api/ps` while loaded), or `null` when it is not currently loaded.
  */
 export async function ollamaServedContext(
   model: string,
   host = LOCAL_RUNTIMES.ollama.defaultHost
-): Promise<number> {
+): Promise<number | null> {
   try {
     const res = await localFetch(`${host}/api/ps`, {}, 2000)
     if (res.ok) {
@@ -612,9 +664,9 @@ export async function ollamaServedContext(
       if (hit?.context_length) return hit.context_length
     }
   } catch {
-    // Fall through to the default.
+    // Fall through to null so callers can prefer configured context.
   }
-  return OLLAMA_DEFAULT_CONTEXT
+  return null
 }
 
 /** Ollama's num_ctx when neither the model nor the server overrides it. */

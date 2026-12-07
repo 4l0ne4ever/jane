@@ -212,7 +212,7 @@
   },
   "tools": {
     "title": "Local AI tools",
-    "body": "Pick only the ones you want, none are required. Each installs on its own, and you can add them later from \"Ollama & LM Studio\".",
+    "body": "Pick only the ones you want, none are required. Each installs on its own, and you can add them later from \"Engines\".",
     "later": "Optional. Jane's own engine works without them.",
     "checking": "Checking…",
     "installed": "Installed",
