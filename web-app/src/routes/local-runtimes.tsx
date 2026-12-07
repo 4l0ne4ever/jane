@@ -48,7 +48,7 @@ export const Route = createFileRoute(route.localRuntimes as any)({
   component: LocalRuntimesPage,
 })
 
-const RUNTIME_IDS: LocalRuntimeId[] = ['ollama', 'lmstudio']
+const RUNTIME_IDS: ('ollama' | 'lmstudio')[] = ['ollama', 'lmstudio']
 
 function LocalRuntimesPage() {
   const { t } = useTranslation()
@@ -786,7 +786,7 @@ const QuantRow = memo(function QuantRow({ repoId, file }: { repoId: string; file
     useShallow((s) =>
       Object.fromEntries(
         RUNTIME_IDS.map((rid) => [rid, s.jobs[`${rid}::${pulls[rid].model}::${pulls[rid].quantization ?? ''}`]])
-      ) as Record<LocalRuntimeId, DownloadJob | undefined>
+      ) as Record<'ollama' | 'lmstudio', DownloadJob | undefined>
     )
   )
   const startDownload = useLocalRuntimes((s) => s.startDownload)

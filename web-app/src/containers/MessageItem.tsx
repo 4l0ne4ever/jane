@@ -947,7 +947,7 @@ export const MessageItem = memo(
           </div>
         )}
 
-        {!isUser && (
+        {message.role !== 'user' && (
           <TokenLogprobsView metadata={metadata} isStreaming={isStreaming} />
         )}
 
