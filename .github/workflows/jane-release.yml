@@ -89,6 +89,13 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Flatten downloaded artifacts
+        shell: bash
+        run: |
+          find dist -mindepth 2 -type f -exec mv -t dist/ {} +
+          find dist -mindepth 1 -type d -empty -delete
+          ls -la dist
+
       - name: Generate latest.json updater manifest
         shell: bash
         env:
