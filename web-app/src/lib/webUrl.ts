@@ -7,4 +7,7 @@ export const hostOf = (url: string): string => {
   }
 }
 
-export const faviconForUrl = (_url: string): string => ''
+export const faviconForUrl = (url: string): string => {
+  void url
+  return ''
+}

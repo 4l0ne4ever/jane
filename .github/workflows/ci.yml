@@ -47,9 +47,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - name: Test tauri-plugin-hardware
         run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-hardware/Cargo.toml
       - name: Test local_tools

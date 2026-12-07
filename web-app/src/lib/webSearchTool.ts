@@ -48,8 +48,9 @@ export const WEB_FETCH_INPUT_SCHEMA = {
   required: ['url'],
 } as const
 
-function faviconFor(_url: string): string | undefined {
+function faviconFor(url: string): string | undefined {
   // Avoid leaking visited/searched domains to third-party favicon services.
+  void url
   return undefined
 }
 
