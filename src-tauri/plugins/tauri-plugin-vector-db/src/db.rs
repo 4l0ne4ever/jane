@@ -841,7 +841,10 @@ mod tests {
             .expect("a bundled candidate should exist");
         let system = paths
             .iter()
-            .position(|p| !p.contains("resources") && p.starts_with('/'))
+            .position(|p| {
+                !p.contains("resources")
+                    && (p.starts_with("/usr/") || p.starts_with("/opt/") || p.starts_with("C:\\"))
+            })
             .expect("a system candidate should exist");
         assert!(bundled < system, "{paths:?}");
     }
