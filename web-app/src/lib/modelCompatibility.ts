@@ -62,10 +62,17 @@ export function estimateKvCacheBytes(
 }
 
 export function isAppleSilicon(hardware: HardwareData): boolean {
+  const os = (hardware.os_type || '').toLowerCase()
+  const arch = (hardware.cpu?.arch || '').toLowerCase()
+  const hasDiscreteGpu = (hardware.gpus ?? []).some(
+    (g) =>
+      g.vulkan_info?.device_type?.toLowerCase() === 'discrete' ||
+      g.nvidia_info != null
+  )
   return (
-    hardware.os_type === 'macos' &&
-    hardware.cpu.arch === 'aarch64' &&
-    hardware.gpus.length === 0
+    (os === 'macos' || os === 'darwin') &&
+    (arch === 'aarch64' || arch === 'arm64') &&
+    !hasDiscreteGpu
   )
 }
 

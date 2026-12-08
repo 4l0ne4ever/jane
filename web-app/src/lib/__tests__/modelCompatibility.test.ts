@@ -184,4 +184,34 @@ describe('estimateModelFit', () => {
     expect(estimateModelFit(9 * GB, 2048, hw)).toBe('green')
     expect(estimateModelFit(9 * GB, 32768, hw)).not.toBe('green')
   })
+
+  it('detects Apple Silicon for both arm64 and aarch64 even when integrated Apple GPU is reported', () => {
+    expect(
+      isAppleSilicon(
+        baseHardware({
+          os_type: 'macos',
+          cpu: { arch: 'arm64', core_count: 10, extensions: [], name: 'Apple M3', usage: 0 },
+          gpus: [
+            {
+              name: 'Apple M3',
+              total_memory: 16 * 1024,
+              vendor: 'apple',
+              uuid: '0',
+              driver_version: '',
+              nvidia_info: null as never,
+              vulkan_info: {
+                index: 0,
+                device_id: 0,
+                device_type: 'integrated',
+                api_version: '',
+              },
+            },
+          ],
+        })
+      )
+    ).toBe(true)
+    expect(isAppleSilicon(appleSilicon(16))).toBe(true)
+    expect(isAppleSilicon(baseHardware({ os_type: 'macos' }))).toBe(false)
+    expect(isAppleSilicon(baseHardware({ os_type: 'windows' }))).toBe(false)
+  })
 })
