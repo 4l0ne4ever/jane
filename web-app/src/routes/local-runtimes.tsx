@@ -12,7 +12,7 @@ import { DeviceFitBadge } from '@/containers/DeviceFitBadge'
 import { Input } from '@/components/ui/input'
 import { LocalToolsPanel } from '@/containers/LocalToolsPanel'
 import { OllamaModelCombobox } from '@/containers/OllamaModelCombobox'
-import { useLocalTools } from '@/hooks/useLocalTools'
+import { RuntimeStillRunningError, useLocalTools } from '@/hooks/useLocalTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useHardware } from '@/hooks/useHardware'
 import { isAppleSilicon } from '@/lib/modelCompatibility'
@@ -22,6 +22,8 @@ import { openExternalUrl } from '@/lib/externalLink'
 import {
   LOCAL_RUNTIMES,
   OLLAMA_SUGGESTIONS,
+  SPLASH_PINNED_TAG,
+  runtimeModelWeightFormat,
   SPLASH_SUGGESTIONS,
   fetchOllamaArch,
   hfPullName,
@@ -248,7 +250,13 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
       await stop(id)
       toast.success(t('jane:runtimes.stoppedSuccess', { name: info.name }))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+      toast.error(
+        error instanceof RuntimeStillRunningError
+          ? t('jane:runtimes.stillRunning', { name: info.name })
+          : error instanceof Error
+            ? error.message
+            : String(error)
+      )
     } finally {
       setStopping(false)
     }
@@ -296,6 +304,13 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
 
   const checking = state.checkedAt === null
   const installed = state.running || Boolean(tool?.installed)
+  // Splash.app alone (no `splash` CLI) can be opened but cannot serve a
+  // chosen model; the CLI serves one model per `splash serve`.
+  const splashAppOnly = id === 'splash' && Boolean(tool?.path?.endsWith('.app'))
+  const splashCli = id === 'splash' && Boolean(tool?.installed) && !splashAppOnly
+  // Installed, but not the logprobs build Jane pins (e.g. Homebrew's Splash).
+  const splashNotPinned =
+    id === 'splash' && Boolean(tool?.installed) && !tool?.managed && tool?.can_install !== false
   const installing = job?.state === 'installing'
   const version = state.version ?? tool?.version
 
@@ -374,7 +389,7 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                 <Loader className="size-3.5 animate-spin" />
                 {t('jane:tools.installing')}
               </span>
-            ) : installed ? (
+            ) : installed && id === 'splash' && !splashAppOnly ? null : installed ? (
               <Button size="sm" variant="outline" disabled={starting} onClick={() => void onStart()}>
                 {starting ? <Loader className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                 {t('jane:tools.start')}
@@ -421,7 +436,21 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
             </div>
             <Switch checked={logprobsEnabled} onCheckedChange={setLogprobsEnabled} />
           </div>
-          {installed && (
+          {splashNotPinned && !installing && (
+            <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
+              <p className="text-xs text-foreground">
+                {t('jane:runtimes.splashNotPinned', {
+                  version: version ? `v${version}` : '',
+                  tag: SPLASH_PINNED_TAG,
+                })}
+              </p>
+              <Button size="sm" variant="outline" className="shrink-0" onClick={() => void install('splash')}>
+                <Download className="size-3.5" />
+                {t('jane:runtimes.splashInstallPinned')}
+              </Button>
+            </div>
+          )}
+          {splashCli && (
             <div className="flex flex-col gap-2">
               <p className="text-xs font-medium text-foreground">{t('jane:runtimes.splashServeHeading')}</p>
               <form
@@ -483,7 +512,13 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                       {m.displayName}
                     </span>
                     {!m.embedding && (
-                      <DeviceFitBadge className="shrink-0" compact engine={id} modelBytes={m.sizeBytes} />
+                      <DeviceFitBadge
+                        className="shrink-0"
+                        compact
+                        engine={id}
+                        format={runtimeModelWeightFormat(id, m)}
+                        modelBytes={m.sizeBytes}
+                      />
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">

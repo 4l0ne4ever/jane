@@ -12,6 +12,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { fetch as fetchTauri } from '@tauri-apps/plugin-http'
 import { archFromHeader, type GgufArch } from '@/lib/ggufMetadata'
 
+/** The splashLogprob release Jane installs; mirrors `SPLASH_PINNED_TAG` in Rust. */
+export const SPLASH_PINNED_TAG = 'v1.7.7-logprobs.1'
+
 export type LocalRuntimeId = 'ollama' | 'lmstudio' | 'splash'
 
 export interface LocalRuntimeInfo {
@@ -39,7 +42,7 @@ export const LOCAL_RUNTIMES: Record<LocalRuntimeId, LocalRuntimeInfo> = {
     id: 'splash',
     name: 'Splash',
     defaultHost: 'http://127.0.0.1:8000',
-    installUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases/tag/v1.7.7-logprobs.1',
+    installUrl: `https://github.com/4l0ne4ever/splashLogprob/releases/tag/${SPLASH_PINNED_TAG}`,
   },
 }
 
@@ -57,6 +60,25 @@ export interface LocalRuntimeModel {
   capabilities?: string[]
   /** Context window the runtime serves this model with, when it says. */
   contextLength?: number
+}
+
+/**
+ * Weight format of a model a runtime lists, so speed estimates only compare
+ * engines that can load it. Ollama only runs GGUF; LM Studio reports `gguf`,
+ * or `safetensors` for its MLX models; Splash ids name their repo
+ * (`...-GGUF:Q4_K_M`, `mlx-community/...`).
+ */
+export function runtimeModelWeightFormat(
+  runtime: LocalRuntimeId,
+  model: Pick<LocalRuntimeModel, 'id' | 'format'>
+): 'gguf' | 'mlx' | 'any' {
+  const format = model.format?.toLowerCase()
+  if (format === 'gguf') return 'gguf'
+  if (format === 'mlx' || (runtime === 'lmstudio' && format === 'safetensors')) return 'mlx'
+  if (runtime === 'ollama') return 'gguf'
+  if (/gguf/i.test(model.id)) return 'gguf'
+  if (/(^|[/_-])mlx([/_-]|$)/i.test(model.id)) return 'mlx'
+  return 'any'
 }
 
 export interface RuntimeProbe {

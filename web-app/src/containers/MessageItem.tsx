@@ -948,7 +948,7 @@ export const MessageItem = memo(
         )}
 
         {message.role !== 'user' && (
-          <TokenLogprobsView metadata={metadata} isStreaming={isStreaming} />
+          <TokenLogprobsView metadata={metadata} isStreaming={isStreaming} threadId={threadId} />
         )}
 
         {/* Image Preview Dialog */}

@@ -1,65 +1,25 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
+import type { TokenLogprob } from '@/lib/splashLogprobs'
 
-export interface TopTokenLogprob {
-  token: string
-  logprob: number
-}
+export type { TokenLogprob, TopTokenLogprob } from '@/lib/splashLogprobs'
 
-export interface TokenLogprob {
-  token: string
-  logprob: number
-  top_logprobs?: TopTokenLogprob[]
-}
-
-interface SplashLogprobsState {
+interface SplashLogprobsSettings {
   /** Whether to request `logprobs: true` + `top_logprobs` from Splash and show the viewer. */
   enabled: boolean
   topLogprobs: number
-  /** Latest streamed logprobs from the most recent Splash completion (in-memory). */
-  latest: TokenLogprob[]
-  /** Captured logprobs keyed by assistant message ID (in-memory, bounded). */
-  byMessageId: Record<string, TokenLogprob[]>
   setEnabled: (enabled: boolean) => void
   setTopLogprobs: (n: number) => void
-  startStream: () => void
-  appendTokens: (tokens: TokenLogprob[]) => void
-  attachLatestToMessage: (messageId: string) => void
 }
 
-const MAX_STORED_MESSAGES = 30
-
-export const useSplashLogprobs = create<SplashLogprobsState>()(
+/** The user's Token logprobs settings, persisted. */
+export const useSplashLogprobs = create<SplashLogprobsSettings>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       enabled: false,
       topLogprobs: 5,
-      latest: [],
-      byMessageId: {},
-
       setEnabled: (enabled) => set({ enabled }),
       setTopLogprobs: (n) => set({ topLogprobs: Math.max(0, Math.min(20, Math.round(n))) }),
-
-      startStream: () => set({ latest: [] }),
-
-      appendTokens: (tokens) => {
-        if (!tokens.length) return
-        set((state) => ({ latest: [...state.latest, ...tokens] }))
-      },
-
-      attachLatestToMessage: (messageId) => {
-        const current = get().latest
-        if (!messageId || !current.length) return
-        set((state) => {
-          const next = { ...state.byMessageId, [messageId]: current }
-          const keys = Object.keys(next)
-          while (keys.length > MAX_STORED_MESSAGES) {
-            const oldest = keys.shift()
-            if (oldest) delete next[oldest]
-          }
-          return { byMessageId: next, latest: [] }
-        })
-      },
     }),
     {
       name: 'jane-splash-logprobs',
@@ -68,3 +28,38 @@ export const useSplashLogprobs = create<SplashLogprobsState>()(
     }
   )
 )
+
+interface LiveLogprobs {
+  /** The turn's collector array; grows in place while the reply streams. */
+  tokens: TokenLogprob[]
+  /** Length at the last update, so subscribers re-render as tokens arrive. */
+  count: number
+}
+
+interface SplashLiveLogprobsState {
+  /** Logprobs of the reply streaming right now, per thread. */
+  live: Record<string, LiveLogprobs>
+  setLive: (threadId: string, tokens: TokenLogprob[]) => void
+  clearLive: (threadId: string) => void
+}
+
+/**
+ * Streaming logprobs, in memory only. Kept apart from the persisted settings:
+ * it changes on every streamed token, and a persisted store would write
+ * localStorage that often.
+ */
+export const useSplashLiveLogprobs = create<SplashLiveLogprobsState>()((set, get) => ({
+  live: {},
+  setLive: (threadId, tokens) =>
+    set((state) => ({
+      live: { ...state.live, [threadId]: { tokens, count: tokens.length } },
+    })),
+  clearLive: (threadId) => {
+    if (!(threadId in get().live)) return
+    set((state) => {
+      const next = { ...state.live }
+      delete next[threadId]
+      return { live: next }
+    })
+  },
+}))

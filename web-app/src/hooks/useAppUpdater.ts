@@ -5,6 +5,7 @@ import type { UpdateInfo } from '@/services/updater/types'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { relaunchAfterSave } from '@/lib/coworkSync'
 import { toast } from 'sonner'
+import { i18n } from '@/i18n/react-i18next-compat'
 
 export interface UpdateState {
   isUpdateAvailable: boolean
@@ -236,7 +237,7 @@ export const useAppUpdater = () => {
       events.emit(AppEvent.onAppUpdateDownloadError, {
         message,
       })
-      toast.error('Update failed', { description: message })
+      toast.error(i18n.t('updater:updateFailed'), { description: message })
     }
   }, [updateState.updateInfo])
 

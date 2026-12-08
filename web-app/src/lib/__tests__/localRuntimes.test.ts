@@ -11,6 +11,7 @@ import {
   probeRuntime,
   pullOllamaModel,
   quantFromFileName,
+  runtimeModelWeightFormat,
 } from '../localRuntimes'
 
 const json = (body: unknown, status = 200) =>
@@ -23,6 +24,19 @@ const ndjson = (lines: unknown[]) => {
 
 beforeEach(() => {
   fetchTauri.mockReset()
+})
+
+describe('runtimeModelWeightFormat', () => {
+  it('names the weight format so speed estimates only list engines that can load it', () => {
+    expect(runtimeModelWeightFormat('ollama', { id: 'qwen3:8b' })).toBe('gguf')
+    expect(runtimeModelWeightFormat('lmstudio', { id: 'qwen/qwen3-8b', format: 'gguf' })).toBe('gguf')
+    expect(runtimeModelWeightFormat('lmstudio', { id: 'qwen3-8b-mlx', format: 'safetensors' })).toBe('mlx')
+    expect(runtimeModelWeightFormat('splash', { id: 'unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M' })).toBe('gguf')
+    expect(runtimeModelWeightFormat('splash', { id: 'mlx-community/Qwen3.8-27B-4bit' })).toBe('mlx')
+    expect(runtimeModelWeightFormat('splash', { id: 'some/model' })).toBe('any')
+    // "mlx" inside another word is not a format.
+    expect(runtimeModelWeightFormat('splash', { id: 'acme/complxity-7b' })).toBe('any')
+  })
 })
 
 describe('helpers', () => {

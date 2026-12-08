@@ -1,4 +1,7 @@
-use super::{can_install, lmstudio_home, locate, parse_version, LocalTool, LocalToolStatus};
+use super::{
+    can_install, is_jane_managed_splash, jane_splash_dir, lmstudio_home, locate, parse_version,
+    splash_app_bundle, LocalTool, LocalToolStatus, SPLASH_PINNED_TAG,
+};
 use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -11,6 +14,70 @@ use tokio::process::Command;
 
 /// Event carrying installer output, one line (or one progress-bar redraw) each.
 pub const INSTALL_EVENT: &str = "local-tool-install";
+
+/// Apple Developer ID team that signs Ollama.app ("Infra Technologies, Inc").
+const OLLAMA_TEAM_ID: &str = "3MU9H2V9Y9";
+
+const SPLASH_REPO: &str = "https://github.com/4l0ne4ever/splashLogprob.git";
+
+/// Builds Jane's pinned Splash in `$SPLASH_DIR`. Splash compiles Metal kernels
+/// and runs on Python 3.12-3.14, so both are checked up front with a message a
+/// user can act on, instead of failing deep inside `make`.
+const SPLASH_INSTALL_SCRIPT: &str = r#"set -euo pipefail
+
+if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+  echo "Splash needs Xcode. Install Xcode from the App Store, open it once, then try again." >&2
+  exit 1
+fi
+for tool in metal metallib; do
+  if ! /usr/bin/xcrun -sdk macosx -f "$tool" >/dev/null 2>&1; then
+    echo "Splash needs Xcode's Metal toolchain ($tool not found). Command Line Tools alone are not enough: install Xcode, run 'sudo xcode-select -s /Applications/Xcode.app', and if Xcode asks for it, 'xcodebuild -downloadComponent MetalToolchain'." >&2
+    exit 1
+  fi
+done
+
+PY=""
+for candidate in python3.13 python3.12 python3.14 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+    && "$candidate" -c 'import sys; raise SystemExit(not ((3, 12) <= sys.version_info[:2] < (3, 15)))' >/dev/null 2>&1; then
+    PY="$candidate"
+    break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "Splash needs Python 3.12, 3.13 or 3.14 (for example: brew install python@3.13)." >&2
+  exit 1
+fi
+echo "Using $PY ($("$PY" --version 2>&1))"
+
+mkdir -p "$(dirname "$SPLASH_DIR")"
+if [ -d "$SPLASH_DIR/.git" ]; then
+  echo "Updating Splash to $SPLASH_TAG..."
+  git -C "$SPLASH_DIR" fetch --depth 1 --force origin "refs/tags/$SPLASH_TAG:refs/tags/$SPLASH_TAG"
+  git -C "$SPLASH_DIR" checkout --force "$SPLASH_TAG"
+else
+  echo "Downloading Splash $SPLASH_TAG..."
+  rm -rf "$SPLASH_DIR"
+  git clone --depth 1 --branch "$SPLASH_TAG" "$SPLASH_REPO" "$SPLASH_DIR"
+fi
+
+echo "Building Splash $SPLASH_TAG (Python environment, Metal kernels, engine)..."
+make -C "$SPLASH_DIR" install-environment all
+chmod +x "$SPLASH_DIR/splash"
+
+# Put `splash` on PATH for the terminal too, without replacing a splash the
+# user installed there themselves. Jane itself runs $SPLASH_DIR/splash.
+LINK="$BIN_DIR/splash"
+if [ ! -e "$LINK" ] && [ ! -L "$LINK" ]; then
+  mkdir -p "$BIN_DIR"
+  ln -s "$SPLASH_DIR/splash" "$LINK"
+elif [ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$SPLASH_DIR/splash" ]; then
+  :
+else
+  echo "Left your existing $LINK in place; Jane uses $SPLASH_DIR/splash."
+fi
+echo "Installed Splash $SPLASH_TAG in $SPLASH_DIR"
+"#;
 
 #[derive(Clone, Serialize)]
 struct InstallEvent {
@@ -161,13 +228,56 @@ async fn probe_tool(tool: LocalTool, home: &Path) -> LocalToolStatus {
         Some(p) => tool_version(tool, p).await,
         None => None,
     };
+    let managed = matches!(tool, LocalTool::Splash)
+        && path.as_deref().is_some_and(|p| is_jane_managed_splash(p, home));
+    // Splash.app without the CLI: installed, but its GUI binary is not probed.
+    if path.is_none() && matches!(tool, LocalTool::Splash) {
+        if let Some(app) = splash_app_bundle(home) {
+            return LocalToolStatus {
+                id: tool,
+                installed: true,
+                version: app_bundle_version(&app).await,
+                path: Some(app.to_string_lossy().into_owned()),
+                can_install: can_install(tool),
+                managed: false,
+            };
+        }
+    }
     LocalToolStatus {
         id: tool,
         installed: path.is_some(),
         path: path.map(|p| p.to_string_lossy().into_owned()),
         version,
         can_install: can_install(tool),
+        managed,
     }
+}
+
+/// `CFBundleShortVersionString` of a macOS app bundle, read without launching it.
+async fn app_bundle_version(app: &Path) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let plist = app.join("Contents").join("Info.plist");
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        Command::new("/usr/bin/plutil")
+            .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+            .arg(&plist)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!v.is_empty()).then_some(v)
 }
 
 #[tauri::command]
@@ -217,7 +327,14 @@ if [ ! -d "$T/Ollama.app" ]; then
   exit 1
 fi
 echo "Verifying Ollama.app code signature..."
-/usr/bin/codesign --verify --deep --strict "$T/Ollama.app"
+# A valid signature alone proves nothing (an ad-hoc signed app passes): require
+# Apple's Developer ID chain *and* Ollama's own team.
+if ! /usr/bin/codesign --verify --deep --strict \
+    -R="anchor apple generic and certificate leaf[subject.OU] = \"$OLLAMA_TEAM_ID\"" \
+    "$T/Ollama.app"; then
+  echo "Ollama.app is not signed by Ollama's Apple Developer ID ($OLLAMA_TEAM_ID); not installing it." >&2
+  exit 1
+fi
 DEST=/Applications
 if [ ! -w "$DEST" ]; then DEST="$HOME/Applications"; mkdir -p "$DEST"; fi
 /usr/bin/pkill -x Ollama 2>/dev/null || true
@@ -231,7 +348,7 @@ echo "Installed to $DEST/Ollama.app, starting it..."
 /usr/bin/open -a "$DEST/Ollama.app" --args hidden
 "#;
             let mut cmd = Command::new("/bin/bash");
-            cmd.args(["-c", script]);
+            cmd.args(["-c", script]).env("OLLAMA_TEAM_ID", OLLAMA_TEAM_ID);
             Ok(cmd)
         }
         LocalTool::Ollama => {
@@ -251,36 +368,12 @@ echo "Installed to $DEST/Ollama.app, starting it..."
             Ok(cmd)
         }
         LocalTool::Splash if cfg!(target_os = "macos") => {
-            let script = r#"set -euo pipefail
-SPLASH_REPO="https://github.com/4l0ne4ever/splashLogprob.git"
-SPLASH_TAG="v1.7.7-logprobs.1"
-SPLASH_DIR="$HOME/.jane/splash"
-BIN_DIR="$HOME/.local/bin"
-
-if ! command -v git >/dev/null 2>&1; then
-  echo "git is required to install Splash ($SPLASH_TAG). Install Xcode Command Line Tools first (xcode-select --install)." >&2
-  exit 1
-fi
-
-mkdir -p "$HOME/.jane" "$BIN_DIR"
-if [ -d "$SPLASH_DIR/.git" ]; then
-  echo "Updating Splash repository to $SPLASH_TAG..."
-  git -C "$SPLASH_DIR" fetch --tags --force origin
-  git -C "$SPLASH_DIR" checkout --force "$SPLASH_TAG"
-else
-  echo "Cloning Splash ($SPLASH_TAG) from $SPLASH_REPO..."
-  rm -rf "$SPLASH_DIR"
-  git clone --depth 1 --branch "$SPLASH_TAG" "$SPLASH_REPO" "$SPLASH_DIR"
-fi
-
-echo "Building Splash $SPLASH_TAG (Python venv + Metal kernels + engine)..."
-make -C "$SPLASH_DIR" install-environment all
-chmod +x "$SPLASH_DIR/splash"
-ln -sf "$SPLASH_DIR/splash" "$BIN_DIR/splash"
-echo "Installed Splash $SPLASH_TAG to $BIN_DIR/splash"
-"#;
             let mut cmd = Command::new("/bin/bash");
-            cmd.args(["-c", script]);
+            cmd.args(["-c", SPLASH_INSTALL_SCRIPT])
+                .env("SPLASH_REPO", SPLASH_REPO)
+                .env("SPLASH_TAG", SPLASH_PINNED_TAG)
+                .env("SPLASH_DIR", jane_splash_dir(home))
+                .env("BIN_DIR", home.join(".local").join("bin"));
             Ok(cmd)
         }
         LocalTool::Splash => Err("Splash is only supported on Apple Silicon macOS".into()),
@@ -461,58 +554,90 @@ pub async fn start_local_tool<R: Runtime>(
 ) -> Result<(), String> {
     require_main_window(&window)?;
     let home = home()?;
-    let path = locate(tool, &home).ok_or("Not installed")?;
+    if matches!(tool, LocalTool::Hf) {
+        return Ok(());
+    }
+    // Splash.app counts as installed even without the CLI (see `probe_tool`).
+    let path = locate(tool, &home);
+    let splash_app = matches!(tool, LocalTool::Splash)
+        .then(|| splash_app_bundle(&home))
+        .flatten();
+    if path.is_none() && splash_app.is_none() {
+        return Err("Not installed".into());
+    }
+    let enclosing_app = |p: &Path| {
+        p.ancestors()
+            .find(|a| a.extension().is_some_and(|e| e == "app"))
+            .map(Path::to_path_buf)
+    };
+    // A launcher (`open`, `lms`) exits by itself once the runtime is up; a
+    // server we run directly (`ollama serve`) keeps running and is reaped.
+    let mut long_running = false;
     let mut cmd = match tool {
-        LocalTool::Hf => return Ok(()),
+        LocalTool::Hf => unreachable!(),
         LocalTool::Ollama if cfg!(target_os = "macos") => {
+            let path = path.expect("checked above");
             // .../Ollama.app/Contents/Resources/ollama -> .../Ollama.app
-            let app = path
-                .ancestors()
-                .find(|p| p.extension().is_some_and(|e| e == "app"))
-                .map(Path::to_path_buf);
-            let mut cmd = Command::new("/usr/bin/open");
+            let app = enclosing_app(&path).or_else(|| {
+                [
+                    PathBuf::from("/Applications/Ollama.app"),
+                    home.join("Applications").join("Ollama.app"),
+                ]
+                .into_iter()
+                .find(|p| p.is_dir())
+            });
             match app {
-                Some(app) => cmd.arg("-a").arg(app).args(["--args", "hidden"]),
-                None => cmd.args(["-a", "Ollama", "--args", "hidden"]),
-            };
-            cmd
+                Some(app) => {
+                    let mut cmd = Command::new("/usr/bin/open");
+                    cmd.arg("-a").arg(app).args(["--args", "hidden"]);
+                    cmd
+                }
+                // CLI-only install (e.g. Homebrew without the app).
+                None => {
+                    long_running = true;
+                    let mut cmd = Command::new(&path);
+                    cmd.arg("serve");
+                    cmd
+                }
+            }
         }
         LocalTool::Ollama if cfg!(windows) => {
+            let path = path.expect("checked above");
             let tray = path.with_file_name("ollama app.exe");
             if tray.is_file() {
                 Command::new(tray)
             } else {
+                long_running = true;
                 let mut cmd = Command::new(&path);
                 cmd.arg("serve");
                 cmd
             }
         }
         LocalTool::Ollama => {
-            let mut cmd = Command::new(&path);
+            long_running = true;
+            let mut cmd = Command::new(path.expect("checked above"));
             cmd.arg("serve");
             cmd
         }
         LocalTool::Splash if cfg!(target_os = "macos") => {
-            if let Some(app) = path
-                .ancestors()
-                .find(|p| p.extension().is_some_and(|e| e == "app"))
-                .map(Path::to_path_buf)
-            {
-                let mut cmd = Command::new("/usr/bin/open");
-                cmd.arg("-a").arg(app);
-                cmd
-            } else if Path::new("/Applications/Splash.app").is_dir() {
-                let mut cmd = Command::new("/usr/bin/open");
-                cmd.args(["-a", "/Applications/Splash.app"]);
-                cmd
-            } else {
-                return Err("Pick a model to start `splash serve`, or install Splash.app".into());
+            let app = path.as_deref().and_then(enclosing_app).or(splash_app);
+            match app {
+                Some(app) => {
+                    let mut cmd = Command::new("/usr/bin/open");
+                    cmd.arg("-a").arg(app);
+                    cmd
+                }
+                None => {
+                    return Err(
+                        "Splash serves one model at a time: pick a model below to start it".into(),
+                    )
+                }
             }
         }
         LocalTool::Splash => return Err("Splash is only supported on Apple Silicon macOS".into()),
         LocalTool::Lmstudio => {
             // `server start` boots the daemon first when it is not up.
-            let mut cmd = Command::new(&path);
+            let mut cmd = Command::new(path.expect("checked above"));
             cmd.args(["server", "start"]);
             cmd
         }
@@ -526,32 +651,35 @@ pub async fn start_local_tool<R: Runtime>(
     cmd.creation_flags(0x0800_0000);
     log::info!("local tools: starting {tool:?}");
     let mut child = cmd.spawn().map_err(|e| format!("Could not start: {e}"))?;
-    // Short-lived launchers (open, lms) exit on their own; verify they succeed.
-    // A long-running `ollama serve` is reaped in a background task so it never
-    // becomes a zombie if it exits while Jane is still open.
-    if !matches!(tool, LocalTool::Ollama) || cfg!(target_os = "macos") {
-        let status = tokio::time::timeout(Duration::from_secs(60), child.wait())
-            .await
-            .map_err(|_| "Timed out waiting for the runtime to start".to_string())?
-            .map_err(|e| format!("Failed waiting for runtime launcher: {e}"))?;
-        if !status.success() {
-            return Err(format!(
-                "Runtime launcher exited with {}",
-                status
-                    .code()
-                    .map(|c| format!("code {c}"))
-                    .unwrap_or_else(|| "a signal".into())
-            ));
-        }
-    } else {
+    if long_running {
+        // Reaped in the background so it never becomes a zombie if it exits
+        // while Jane is still open.
         tokio::spawn(async move {
             let _ = child.wait().await;
         });
+        return Ok(());
+    }
+    let status = tokio::time::timeout(Duration::from_secs(60), child.wait())
+        .await
+        .map_err(|_| "Timed out waiting for the runtime to start".to_string())?
+        .map_err(|e| format!("Failed waiting for runtime launcher: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "Runtime launcher exited with {}",
+            status
+                .code()
+                .map(|c| format!("code {c}"))
+                .unwrap_or_else(|| "a signal".into())
+        ));
     }
     Ok(())
 }
 
 /// Starts `splash serve --model <model> [--port <port>]` in the background.
+///
+/// Fails (with Splash's own last error line) when `splash serve` exits within
+/// the first seconds, e.g. an unknown model or a port already in use, instead
+/// of reporting a start that never happened.
 #[tauri::command]
 pub async fn serve_splash_model<R: Runtime>(
     window: WebviewWindow<R>,
@@ -564,7 +692,9 @@ pub async fn serve_splash_model<R: Runtime>(
         return Err("Invalid Splash model identifier".into());
     }
     let home = home()?;
-    let path = locate(LocalTool::Splash, &home).ok_or("Splash CLI is not installed")?;
+    let path = locate(LocalTool::Splash, &home).ok_or(
+        "The splash command-line tool is not installed (Splash.app alone cannot serve a model)",
+    )?;
     let mut cmd = Command::new(&path);
     cmd.arg("serve").arg("--model").arg(trimmed);
     if let Some(p) = port {
@@ -574,41 +704,276 @@ pub async fn serve_splash_model<R: Runtime>(
     cmd.env("PATH", installer_path(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     log::info!("local tools: starting splash serve for {trimmed}");
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Could not start splash serve: {e}"))?;
     let pid = child.id();
-    if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
-        *guard = pid;
+    let tail: std::sync::Arc<Mutex<VecDeque<String>>> = Default::default();
+    if let Some(stderr) = child.stderr.take() {
+        let tail = tail.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                log::info!("splash serve: {line}");
+                if let Ok(mut t) = tail.lock() {
+                    t.push_back(line);
+                    if t.len() > 20 {
+                        t.pop_front();
+                    }
+                }
+            }
+        });
     }
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-        if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
-            if *guard == pid {
-                *guard = None;
+    match tokio::time::timeout(Duration::from_secs(3), child.wait()).await {
+        Ok(status) => {
+            let detail = tail
+                .lock()
+                .ok()
+                .and_then(|t| t.iter().rev().find(|l| !l.trim().is_empty()).cloned())
+                .unwrap_or_default();
+            let code = match status {
+                Ok(s) => s
+                    .code()
+                    .map(|c| format!("code {c}"))
+                    .unwrap_or_else(|| "a signal".into()),
+                Err(e) => e.to_string(),
+            };
+            Err(if detail.is_empty() {
+                format!("splash serve exited right away ({code})")
+            } else {
+                format!("splash serve exited right away ({code}): {detail}")
+            })
+        }
+        Err(_) => {
+            if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
+                *guard = pid;
+            }
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+                if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
+                    if *guard == pid {
+                        *guard = None;
+                    }
+                }
+            });
+            Ok(())
+        }
+    }
+}
+
+/// How long a runtime gets to exit after a polite stop before Jane says so.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// One running process: its pid and full command line.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone)]
+struct ProcInfo {
+    pid: u32,
+    args: String,
+}
+
+/// Every process of this machine Jane can see, with its full command line.
+#[cfg(unix)]
+async fn list_processes() -> Result<Vec<ProcInfo>, String> {
+    let ps = if Path::new("/bin/ps").is_file() { "/bin/ps" } else { "/usr/bin/ps" };
+    // -A: all processes (same meaning on macOS and procps); -ww: never cut
+    // the command line short.
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(ps)
+            .args(["-A", "-ww", "-o", "pid=,args="])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "Listing processes timed out".to_string())?
+    .map_err(|e| format!("Could not list processes: {e}"))?;
+    if !out.status.success() {
+        return Err("Could not list processes".into());
+    }
+    Ok(parse_ps_output(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn parse_ps_output(text: &str) -> Vec<ProcInfo> {
+    let me = std::process::id();
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let (pid, args) = line.split_once(char::is_whitespace)?;
+            let pid: u32 = pid.parse().ok()?;
+            (pid != me).then(|| ProcInfo { pid, args: args.trim().to_string() })
+        })
+        .collect()
+}
+
+/// File name of a command line's executable (`/a/b/ollama serve` -> `ollama`).
+#[cfg_attr(windows, allow(dead_code))]
+fn exe_name(args: &str) -> &str {
+    let argv0 = args.split_whitespace().next().unwrap_or("");
+    argv0.rsplit('/').next().unwrap_or(argv0)
+}
+
+/// Ollama's server, its model runners, and Ollama.app's own process.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_ollama_process(args: &str) -> bool {
+    matches!(exe_name(args), "ollama" | "Ollama")
+}
+
+/// A `splash serve` launcher: Splash's `install/launcher.py` run with `serve`
+/// (both Jane's checkout and Homebrew's `splash` exec into it), or Splash.app.
+/// Matched on whole arguments, so a shell or editor whose command line merely
+/// mentions "splash" and "serve" is never touched.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_splash_process(args: &str) -> bool {
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    let launcher = tokens
+        .iter()
+        .position(|t| *t == "install/launcher.py" || t.ends_with("/install/launcher.py"));
+    if let Some(i) = launcher {
+        if tokens[i + 1..].contains(&"serve") {
+            return true;
+        }
+    }
+    exe_name(args) == "Splash" && args.contains("Splash.app/Contents/MacOS/")
+}
+
+#[cfg(unix)]
+async fn matching_pids(pred: fn(&str) -> bool) -> Result<Vec<u32>, String> {
+    Ok(list_processes()
+        .await?
+        .into_iter()
+        .filter(|p| pred(&p.args))
+        .map(|p| p.pid)
+        .collect())
+}
+
+#[cfg(unix)]
+async fn signal(pids: &[u32], sig: &str) {
+    if pids.is_empty() {
+        return;
+    }
+    let mut cmd = Command::new("/bin/kill");
+    cmd.arg(format!("-{sig}"));
+    for pid in pids {
+        cmd.arg(pid.to_string());
+    }
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+/// Asks every process `pred` matches to exit (TERM) and waits for them to.
+/// Returns the pids still alive after `STOP_GRACE`.
+#[cfg(unix)]
+async fn terminate_and_wait(pred: fn(&str) -> bool) -> Result<Vec<u32>, String> {
+    let pids = matching_pids(pred).await?;
+    signal(&pids, "TERM").await;
+    let until = tokio::time::Instant::now() + STOP_GRACE;
+    loop {
+        let left = matching_pids(pred).await?;
+        if left.is_empty() || tokio::time::Instant::now() >= until {
+            return Ok(left);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[cfg(unix)]
+async fn run_ok(program: &str, args: &[&str]) -> bool {
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .is_some_and(|s| s.success())
+}
+
+/// Stops Ollama run by a service manager that would otherwise restart it:
+/// `brew services` on macOS, the system-wide systemd unit the official Linux
+/// installer sets up (root only, so it goes through pkexec like the install).
+#[cfg(unix)]
+async fn stop_ollama_service() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if run_ok("/bin/launchctl", &["list", "homebrew.mxcl.ollama"]).await {
+            let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+                .into_iter()
+                .find(|b| Path::new(b).is_file())
+                .ok_or("Ollama runs as a Homebrew service, but brew was not found")?;
+            if !run_ok(brew, &["services", "stop", "ollama"]).await {
+                return Err("Could not stop the Homebrew service: run `brew services stop ollama`".into());
             }
         }
-    });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let systemctl = ["/usr/bin/systemctl", "/bin/systemctl"]
+            .into_iter()
+            .find(|b| Path::new(b).is_file());
+        if let Some(systemctl) = systemctl {
+            if run_ok(systemctl, &["is-active", "--quiet", "ollama"]).await {
+                if !Path::new("/usr/bin/pkexec").is_file() {
+                    return Err("Ollama runs as a system service: stop it with `sudo systemctl stop ollama`".into());
+                }
+                if !run_ok("/usr/bin/pkexec", &[systemctl, "stop", "ollama"]).await {
+                    return Err("Stopping Ollama's system service was cancelled or failed".into());
+                }
+            }
+        }
+    }
     Ok(())
 }
 
+#[cfg(windows)]
+async fn windows_image_running(image: &str) -> bool {
+    let filter = format!("IMAGENAME eq {image}");
+    let mut cmd = Command::new("tasklist");
+    cmd.args(["/FI", filter.as_str(), "/NH", "/FO", "CSV"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(0x0800_0000);
+    match cmd.output().await {
+        Ok(out) => String::from_utf8_lossy(&out.stdout)
+            .to_lowercase()
+            .contains(&format!("\"{}\"", image.to_lowercase())),
+        Err(_) => false,
+    }
+}
+
 /// Stops a running local runtime without removing any downloaded models.
+///
+/// Succeeds only once the runtime's processes are gone; otherwise says what
+/// is still running and why, rather than reporting a stop that did not happen.
 #[tauri::command]
 pub async fn stop_local_tool<R: Runtime>(
     window: WebviewWindow<R>,
     tool: LocalTool,
 ) -> Result<(), String> {
     require_main_window(&window)?;
-    if matches!(tool, LocalTool::Hf) {
-        return Err("hf is a CLI, not a background runtime".into());
-    }
     let home = home()?;
     log::info!("local tools: stopping {tool:?}");
 
     match tool {
-        LocalTool::Hf => unreachable!(),
+        LocalTool::Hf => Err("hf is a CLI, not a background runtime".into()),
         LocalTool::Lmstudio => {
             let path = locate(LocalTool::Lmstudio, &home)
                 .ok_or("LM Studio CLI is not installed")?;
@@ -634,84 +999,82 @@ pub async fn stop_local_tool<R: Runtime>(
                     err
                 });
             }
+            Ok(())
         }
         LocalTool::Ollama => {
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             {
-                let _ = Command::new("/usr/bin/osascript")
-                    .args(["-e", "quit app \"Ollama\""])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await;
-                let _ = Command::new("/usr/bin/pkill")
-                    .args(["-x", "ollama"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await;
-            }
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                let _ = Command::new("pkill")
-                    .args(["-x", "ollama"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await;
+                stop_ollama_service().await?;
+                let left = terminate_and_wait(is_ollama_process).await?;
+                if !left.is_empty() {
+                    return Err(format!(
+                        "Ollama is still running (pid {}). It may belong to another user or service.",
+                        left.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                Ok(())
             }
             #[cfg(windows)]
             {
-                for image in ["ollama.exe", "ollama app.exe"] {
+                // The tray app first, or it starts the server again.
+                for image in ["ollama app.exe", "ollama.exe"] {
                     let mut cmd = Command::new("taskkill");
-                    cmd.args(["/IM", image, "/F"])
+                    cmd.args(["/IM", image, "/T", "/F"])
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
                         .creation_flags(0x0800_0000);
                     let _ = cmd.status().await;
                 }
+                let until = tokio::time::Instant::now() + STOP_GRACE;
+                loop {
+                    let mut running = Vec::new();
+                    for image in ["ollama app.exe", "ollama.exe"] {
+                        if windows_image_running(image).await {
+                            running.push(image);
+                        }
+                    }
+                    if running.is_empty() {
+                        return Ok(());
+                    }
+                    if tokio::time::Instant::now() >= until {
+                        return Err(format!(
+                            "Ollama is still running ({}). It may run as a service or as another user.",
+                            running.join(", ")
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
             }
         }
         LocalTool::Splash => {
             #[cfg(target_os = "macos")]
             {
-                let tracked_pid = SPLASH_CHILD_PID.lock().ok().and_then(|mut g| g.take());
-                if let Some(pid) = tracked_pid {
-                    let _ = Command::new("/bin/kill")
-                        .args(["-TERM", &pid.to_string()])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .await;
+                let left = terminate_and_wait(is_splash_process).await?;
+                if !left.is_empty() {
+                    // `splash serve` can sit in a long Metal dispatch; it holds no
+                    // state worth a graceful exit, so finish it.
+                    signal(&left, "KILL").await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let still = matching_pids(is_splash_process).await?;
+                    if !still.is_empty() {
+                        return Err(format!(
+                            "Splash is still running (pid {})",
+                            still.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                        ));
+                    }
                 }
-                let _ = Command::new("/usr/bin/osascript")
-                    .args(["-e", "quit app \"Splash\""])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await;
-                let _ = Command::new("/usr/bin/pkill")
-                    .args(["-f", "splash.*serve"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await;
+                if let Ok(mut g) = SPLASH_CHILD_PID.lock() {
+                    *g = None;
+                }
+                Ok(())
             }
             #[cfg(not(target_os = "macos"))]
             {
-                return Err("Splash is only supported on Apple Silicon macOS".into());
+                Err("Splash is only supported on Apple Silicon macOS".into())
             }
         }
     }
-
-    Ok(())
 }
 
 /// Unloads a loaded LM Studio model from memory without deleting its files on disk.
@@ -952,6 +1315,53 @@ mod tests {
             parse_version("splash 1.7.7-logprobs.1"),
             Some("1.7.7-logprobs.1".into())
         );
+    }
+
+    #[test]
+    fn matches_only_real_splash_serve_processes() {
+        // Homebrew's wrapper and Jane's checkout both exec into launcher.py.
+        assert!(is_splash_process(
+            "/opt/homebrew/opt/splash/libexec/python/bin/python3 -s -u /opt/homebrew/opt/splash/libexec/install/launcher.py serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        ));
+        assert!(is_splash_process(
+            "/Users/u/.jane/splash/.venv/bin/python -u /Users/u/.jane/splash/install/launcher.py serve --model mlx-community/Qwen3.8-27B-4bit --port 8000"
+        ));
+        assert!(is_splash_process("/Applications/Splash.app/Contents/MacOS/Splash"));
+        // Mentions of splash and serve elsewhere are left alone.
+        assert!(!is_splash_process("/bin/zsh -c ps ax | grep splash; echo serve"));
+        assert!(!is_splash_process("vim splash_server.py"));
+        assert!(!is_splash_process("python3 /x/install/launcher.py --version"));
+        assert!(!is_splash_process("/usr/bin/python3 serve.py --name splash"));
+    }
+
+    #[test]
+    fn matches_ollama_processes_by_executable_name() {
+        assert!(is_ollama_process("/Applications/Ollama.app/Contents/MacOS/Ollama"));
+        assert!(is_ollama_process("/Applications/Ollama.app/Contents/Resources/ollama serve"));
+        assert!(is_ollama_process("/usr/local/bin/ollama runner --model /x/blobs/sha256-1"));
+        assert!(!is_ollama_process("/bin/zsh -c ollama list"));
+        assert!(!is_ollama_process("/usr/bin/tail -f /home/u/.ollama/logs/server.log"));
+    }
+
+    #[test]
+    fn parses_ps_output_and_skips_self() {
+        let me = std::process::id();
+        let text = format!("  1 /sbin/launchd\n{me} /path/to/jane\n 4242 /usr/local/bin/ollama serve\ngarbage\n");
+        let procs = parse_ps_output(&text);
+        assert_eq!(procs.len(), 2);
+        assert_eq!(procs[1].pid, 4242);
+        assert_eq!(procs[1].args, "/usr/local/bin/ollama serve");
+    }
+
+    #[test]
+    fn splash_install_script_checks_prerequisites_before_cloning() {
+        let script = SPLASH_INSTALL_SCRIPT;
+        let metal = script.find("xcrun -sdk macosx -f").unwrap();
+        let python = script.find("(3, 12) <= sys.version_info").unwrap();
+        let clone = script.find("git clone").unwrap();
+        assert!(metal < clone && python < clone);
+        // Never replaces a splash the user put in ~/.local/bin themselves.
+        assert!(!script.contains("ln -sf"));
     }
 
     #[test]

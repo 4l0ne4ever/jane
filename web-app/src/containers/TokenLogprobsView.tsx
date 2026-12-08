@@ -1,7 +1,9 @@
-import { memo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useSplashLogprobs, type TokenLogprob } from '@/hooks/useSplashLogprobs'
+import { useSplashLiveLogprobs } from '@/hooks/useSplashLogprobs'
+import { readSavedLogprobs, type TokenLogprob } from '@/lib/splashLogprobs'
+import { useTranslation } from '@/i18n/react-i18next-compat'
 
 function probColor(prob: number): string {
   if (prob >= 0.8) return 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-200 border-emerald-500/30'
@@ -24,16 +26,26 @@ function formatTooltip(t: TokenLogprob): string {
 export const TokenLogprobsView = memo(function TokenLogprobsView({
   metadata,
   isStreaming,
+  threadId,
 }: {
   metadata?: Record<string, unknown>
   isStreaming?: boolean
+  threadId?: string
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const liveTokens = useSplashLogprobs((s) => (isStreaming && s.enabled ? s.latest : null))
-  const savedTokens = Array.isArray(metadata?.logprobs)
-    ? (metadata.logprobs as TokenLogprob[])
-    : null
-  const tokens = (isStreaming ? liveTokens : savedTokens) ?? null
+  // Subscribing to `count` re-renders as tokens stream into the shared array.
+  const liveCount = useSplashLiveLogprobs((s) =>
+    isStreaming && threadId ? (s.live[threadId]?.count ?? 0) : 0
+  )
+  const live = isStreaming && threadId ? useSplashLiveLogprobs.getState().live[threadId] : undefined
+  const saved = useMemo(() => readSavedLogprobs(metadata?.logprobs), [metadata?.logprobs])
+  const tokens: TokenLogprob[] | null = isStreaming
+    ? live
+      ? live.tokens.slice(0, liveCount)
+      : null
+    : (saved?.tokens ?? null)
+  const truncated = isStreaming ? 0 : (saved?.truncated ?? 0)
 
   if (!tokens || tokens.length === 0) return null
 
@@ -50,9 +62,13 @@ export const TokenLogprobsView = memo(function TokenLogprobsView({
       >
         <span className="flex items-center gap-1.5 font-medium">
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          Token logprobs
+          {t('jane:runtimes.splashLogprobs')}
           <span className="font-mono text-[11px] font-normal text-muted-foreground">
-            ({tokens.length} tokens · avg {(avgProb * 100).toFixed(1)}%)
+            ({t('jane:runtimes.logprobsSummary', {
+              count: tokens.length,
+              avg: (avgProb * 100).toFixed(1),
+            })}
+            {truncated > 0 ? ` · ${t('jane:runtimes.logprobsTruncated', { count: truncated })}` : ''})
           </span>
         </span>
       </button>

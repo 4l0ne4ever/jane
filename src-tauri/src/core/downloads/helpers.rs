@@ -1,8 +1,6 @@
 use super::models::{DownloadEvent, DownloadItem, ProgressTracker, ProxyConfig};
 use crate::core::app::commands::get_jan_data_folder_path;
 use crate::core::filesystem::helpers::resolve_path_within_jan_data_folder;
-use crate::core::updater::hmac_client::SignedRequestHeaders;
-use crate::core::updater::session::get_session_id;
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::collections::HashMap;
@@ -13,16 +11,6 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use url::Url;
-
-// ===== CONSTANTS =====
-
-/// Secret key for HMAC request authentication
-/// - In CI: Set JAN_SIGNING_KEY environment variable at build time
-/// - In local dev: Falls back to a test key
-const SECRET_KEY: &str = match option_env!("JAN_SIGNING_KEY") {
-    Some(key) => key,
-    None => "local-dev-test-key-not-for-production",
-};
 
 // ===== UTILITY FUNCTIONS =====
 
@@ -45,22 +33,6 @@ pub fn err_chain_to_string(e: &(dyn std::error::Error + 'static)) -> String {
         source = cause.source();
     }
     out
-}
-
-/// Mirror routing through upstream Jan (`apps.jan.ai`) is disabled in Jane so
-/// model downloads connect directly to their origin (e.g. Hugging Face).
-pub fn convert_to_mirror_url(_url: &str) -> Option<String> {
-    None
-}
-
-/// Get session identifier for request signing
-fn get_download_nonce_seed() -> String {
-    get_session_id()
-}
-
-/// Get current app version from Cargo.toml
-fn get_app_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
 }
 
 // ===== VALIDATION FUNCTIONS =====
@@ -717,82 +689,20 @@ async fn download_single_file(
 
 // ===== HTTP CLIENT HELPER FUNCTIONS =====
 
-/// Attempts to download from mirror URL first, falls back to original URL if mirror fails
-/// When using mirror URL, adds HMAC headers for request authentication
+/// Opens the download (resuming from `start_bytes` when > 0) straight from its
+/// origin. Upstream Jan first tried its own `apps.jan.ai` mirror with signed
+/// headers; Jane never routes downloads through a third party.
 pub async fn _get_maybe_resume_with_fallback(
     client: &reqwest::Client,
     url: &str,
     start_bytes: u64,
 ) -> Result<(reqwest::Response, String), String> {
-    // Try mirror URL first if applicable
-    if let Some(mirror_url) = convert_to_mirror_url(url) {
-        log::info!("Attempting download from Jan mirror: {}", mirror_url);
-        match _get_maybe_resume_with_hmac(client, &mirror_url, start_bytes).await {
-            Ok(resp) => {
-                log::info!("Successfully connected to Jan mirror");
-                return Ok((resp, mirror_url));
-            }
-            Err(e) => {
-                log::warn!(
-                    "Jan mirror download failed: {}. Falling back to original URL...",
-                    e
-                );
-            }
-        }
-    }
-
-    // Fallback to original URL (no HMAC headers needed)
     log::info!("Downloading from original URL: {}", url);
     let resp = _get_maybe_resume_internal(client, url, start_bytes).await?;
     Ok((resp, url.to_string()))
 }
 
-/// Download from URL with HMAC headers for Jan mirror authentication
-async fn _get_maybe_resume_with_hmac(
-    client: &reqwest::Client,
-    url: &str,
-    start_bytes: u64,
-) -> Result<reqwest::Response, String> {
-    // Generate HMAC headers for request authentication
-    let nonce_seed = get_download_nonce_seed();
-    let app_version = get_app_version();
-    let signed_headers = SignedRequestHeaders::new(SECRET_KEY, &nonce_seed, app_version);
-
-    let mut request = if start_bytes > 0 {
-        client
-            .get(url)
-            .header("Range", format!("bytes={start_bytes}-"))
-    } else {
-        client.get(url)
-    };
-
-    // Add HMAC headers
-    for (key, value) in signed_headers.to_header_pairs() {
-        request = request.header(key, value);
-    }
-
-    let resp = request.send().await.map_err(|e| err_chain_to_string(&e))?;
-
-    if start_bytes > 0 {
-        if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-            return Err(format!(
-                "Failed to resume download: HTTP status {}, {}",
-                resp.status(),
-                resp.text().await.unwrap_or_default()
-            ));
-        }
-    } else if !resp.status().is_success() {
-        return Err(format!(
-            "Failed to download: HTTP status {}, {}",
-            resp.status(),
-            resp.text().await.unwrap_or_default()
-        ));
-    }
-
-    Ok(resp)
-}
-
-/// Internal function to attempt download from a single URL (without HMAC)
+/// Internal function to attempt download from a single URL
 async fn _get_maybe_resume_internal(
     client: &reqwest::Client,
     url: &str,

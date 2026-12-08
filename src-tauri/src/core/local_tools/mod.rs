@@ -65,6 +65,36 @@ pub struct LocalToolStatus {
     pub version: Option<String>,
     /// Whether Jane can install it on this OS without a terminal.
     pub can_install: bool,
+    /// Whether the copy found is the build Jane installs and pins itself
+    /// (Splash: `~/.jane/splash` at [`SPLASH_PINNED_TAG`]). Always false for
+    /// tools Jane takes from their vendor as-is.
+    pub managed: bool,
+}
+
+/// The splashLogprob release Jane installs; its `serve` streams token logprobs.
+pub const SPLASH_PINNED_TAG: &str = "v1.7.7-logprobs.1";
+
+/// Where Jane keeps its own checkout of Splash.
+pub(crate) fn jane_splash_dir(home: &Path) -> PathBuf {
+    home.join(".jane").join("splash")
+}
+
+/// Splash.app, when installed. Its GUI executable is never run as the CLI.
+pub(crate) fn splash_app_bundle(home: &Path) -> Option<PathBuf> {
+    [
+        PathBuf::from("/Applications/Splash.app"),
+        home.join("Applications").join("Splash.app"),
+    ]
+    .into_iter()
+    .find(|p| p.is_dir())
+}
+
+/// Whether `path` (after resolving links) is inside Jane's own Splash checkout.
+pub(crate) fn is_jane_managed_splash(path: &Path, home: &Path) -> bool {
+    let Ok(root) = jane_splash_dir(home).canonicalize() else {
+        return false;
+    };
+    path.canonicalize().is_ok_and(|p| p.starts_with(&root))
 }
 
 fn with_exe(name: &str) -> String {
@@ -119,14 +149,17 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
             }
         }
         LocalTool::Splash => {
+            // Only the `splash` CLI launcher: Jane's pinned checkout first, so
+            // it wins over a Homebrew copy of upstream Splash. Splash.app's GUI
+            // executable (Contents/MacOS/Splash) is not a CLI and is never run
+            // with `--version` or `serve`; see `splash_app_bundle`.
             if cfg!(target_os = "macos") {
+                out.push(jane_splash_dir(home).join("splash"));
                 out.push(home.join(".local").join("bin").join("splash"));
                 out.push(PathBuf::from("/opt/homebrew/bin/splash"));
                 out.push(PathBuf::from("/usr/local/bin/splash"));
                 out.push(PathBuf::from("/Applications/Splash.app/Contents/Resources/splash"));
-                out.push(PathBuf::from("/Applications/Splash.app/Contents/MacOS/Splash"));
                 out.push(home.join("Applications/Splash.app/Contents/Resources/splash"));
-                out.push(home.join("Applications/Splash.app/Contents/MacOS/Splash"));
             }
         }
         LocalTool::Hf => {
@@ -231,8 +264,37 @@ mod tests {
         let home = Path::new("/home/u");
         let lms = known_locations(LocalTool::Lmstudio, home);
         assert!(lms[0].ends_with(Path::new(".lmstudio/bin").join(with_exe("lms"))));
+        // XDG_BIN_HOME / XDG_DATA_HOME, when set, come first; ~/.local/bin always follows.
         let hf = known_locations(LocalTool::Hf, home);
-        assert!(hf[0].ends_with(Path::new(".local/bin").join(with_exe("hf"))));
+        assert!(hf.contains(&home.join(".local").join("bin").join(with_exe("hf"))));
+    }
+
+    #[test]
+    fn splash_candidates_prefer_janes_checkout_and_skip_the_gui_binary() {
+        let home = Path::new("/Users/u");
+        let splash = known_locations(LocalTool::Splash, home);
+        if cfg!(target_os = "macos") {
+            assert_eq!(splash[0], home.join(".jane/splash/splash"));
+        }
+        assert!(splash.iter().all(|p| !p.ends_with("Contents/MacOS/Splash")));
+    }
+
+    #[test]
+    fn recognises_janes_own_splash_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = jane_splash_dir(dir.path());
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(checkout.join("splash"), b"").unwrap();
+        let other = dir.path().join("splash");
+        std::fs::write(&other, b"").unwrap();
+        assert!(is_jane_managed_splash(&checkout.join("splash"), dir.path()));
+        assert!(!is_jane_managed_splash(&other, dir.path()));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link-splash");
+            std::os::unix::fs::symlink(checkout.join("splash"), &link).unwrap();
+            assert!(is_jane_managed_splash(&link, dir.path()));
+        }
     }
 
     #[test]

@@ -13,6 +13,16 @@ export interface LocalToolStatus {
   path: string | null
   version: string | null
   can_install: boolean
+  /** The copy Jane installs and pins itself (Splash: `~/.jane/splash`). */
+  managed: boolean
+}
+
+/** Thrown by `stop` when the runtime still answers after being stopped. */
+export class RuntimeStillRunningError extends Error {
+  constructor(readonly runtime: 'ollama' | 'lmstudio' | 'splash') {
+    super(`${runtime} is still running after being stopped`)
+    this.name = 'RuntimeStillRunningError'
+  }
 }
 
 export interface ToolInstall {
@@ -119,11 +129,17 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
       if (!get().tools[id]?.installed) {
         throw new Error('The installer finished, but the tool was not found afterwards.')
       }
+      // Splash's installer builds Jane's pinned copy; anything else found
+      // means Jane would keep using another Splash.
+      if (id === 'splash' && !get().tools.splash?.managed) {
+        throw new Error("The installer finished, but Jane's Splash build was not found afterwards.")
+      }
       console.info(`[local-tools] install ${id}: done`)
       set((s) => ({
         installs: { ...s.installs, [id]: { ...s.installs[id]!, state: 'done', percent: 100 } },
       }))
-      if (id !== 'hf') await waitForRuntime(id)
+      // Splash serves nothing until a model is picked, so there is no server to wait for.
+      if (id !== 'hf' && id !== 'splash') await waitForRuntime(id)
     } catch (error) {
       console.error(`[local-tools] install ${id}: failed`, error)
       set((s) => ({
@@ -155,12 +171,15 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     startingTools.add(id)
     try {
       await invoke('stop_local_tool', { tool: id })
+      // The processes are gone; confirm the API went quiet too (it may be a
+      // different server on the same address, which Jane did not stop).
       const until = Date.now() + 10_000
       while (Date.now() < until) {
         await useLocalRuntimes.getState().refresh(id)
         if (!useLocalRuntimes.getState().runtimes[id].running) return
         await new Promise((r) => setTimeout(r, 1000))
       }
+      throw new RuntimeStillRunningError(id)
     } finally {
       startingTools.delete(id)
     }

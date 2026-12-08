@@ -43,9 +43,9 @@ describe('Local runtimes page', () => {
     h.invoke.mockImplementation((cmd: string) => {
       if (cmd === 'detect_local_tools')
         return Promise.resolve([
-          { id: 'ollama', installed: false, path: null, version: null, can_install: true },
-          { id: 'lmstudio', installed: false, path: null, version: null, can_install: true },
-          { id: 'hf', installed: false, path: null, version: null, can_install: true },
+          { id: 'ollama', installed: false, path: null, version: null, can_install: true, managed: false },
+          { id: 'lmstudio', installed: false, path: null, version: null, can_install: true, managed: false },
+          { id: 'hf', installed: false, path: null, version: null, can_install: true, managed: false },
         ])
       if (cmd === 'install_local_tool') return new Promise<void>((r) => (finishInstall = r))
       return Promise.resolve(null)

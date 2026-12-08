@@ -66,7 +66,8 @@ export function isAppleSilicon(hardware: HardwareData): boolean {
   const arch = (hardware.cpu?.arch || '').toLowerCase()
   const hasDiscreteGpu = (hardware.gpus ?? []).some(
     (g) =>
-      g.vulkan_info?.device_type?.toLowerCase() === 'discrete' ||
+      // Rust sends ash's Debug name, e.g. "DISCRETE_GPU" / "INTEGRATED_GPU".
+      (g.vulkan_info?.device_type ?? '').toLowerCase().includes('discrete') ||
       g.nvidia_info != null
   )
   return (

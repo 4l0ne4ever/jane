@@ -18,7 +18,7 @@ vi.mock('@/hooks/useLocalRuntimes', () => ({
   },
 }))
 
-import { percentFromLine, useLocalTools } from '../useLocalTools'
+import { percentFromLine, RuntimeStillRunningError, useLocalTools } from '../useLocalTools'
 
 const emit = (payload: unknown) => listeners.forEach((cb) => cb({ payload }))
 
@@ -38,8 +38,8 @@ describe('percentFromLine', () => {
 describe('useLocalTools', () => {
   it('maps detection results by tool id', async () => {
     invoke.mockResolvedValueOnce([
-      { id: 'ollama', installed: true, path: '/usr/local/bin/ollama', version: '0.12.3', can_install: true },
-      { id: 'hf', installed: false, path: null, version: null, can_install: true },
+      { id: 'ollama', installed: true, path: '/usr/local/bin/ollama', version: '0.12.3', can_install: true, managed: false },
+      { id: 'hf', installed: false, path: null, version: null, can_install: true, managed: false },
     ])
     await useLocalTools.getState().detect()
     const { tools } = useLocalTools.getState()
@@ -52,7 +52,7 @@ describe('useLocalTools', () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === 'install_local_tool'
         ? new Promise<void>((r) => (finish = r))
-        : Promise.resolve([{ id: 'hf', installed: true, path: '/x/hf', version: '1.2.0', can_install: true }])
+        : Promise.resolve([{ id: 'hf', installed: true, path: '/x/hf', version: '1.2.0', can_install: true, managed: false }])
     )
     const done = useLocalTools.getState().install('hf')
     await Promise.resolve()
@@ -68,6 +68,46 @@ describe('useLocalTools', () => {
     await done
     expect(useLocalTools.getState().installs.hf?.state).toBe('done')
     expect(useLocalTools.getState().tools.hf?.installed).toBe(true)
+  })
+
+  it('fails a stop when the runtime still answers afterwards', async () => {
+    vi.useFakeTimers()
+    try {
+      invoke.mockResolvedValue(undefined)
+      const stopping = useLocalTools.getState().stop('ollama')
+      const outcome = expect(stopping).rejects.toBeInstanceOf(RuntimeStillRunningError)
+      await vi.advanceTimersByTimeAsync(11_000)
+      await outcome
+      expect(invoke).toHaveBeenCalledWith('stop_local_tool', { tool: 'ollama' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("rejects a Splash install that did not leave Jane's own build", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === 'install_local_tool'
+        ? Promise.resolve()
+        : Promise.resolve([
+            { id: 'splash', installed: true, path: '/opt/homebrew/bin/splash', version: '1.7.8', can_install: true, managed: false },
+          ])
+    )
+    await useLocalTools.getState().install('splash')
+    const job = useLocalTools.getState().installs.splash!
+    expect(job.state).toBe('error')
+    expect(job.error).toMatch(/Jane's Splash build/)
+  })
+
+  it('accepts a Splash install once the pinned build is found, without waiting for a server', async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === 'install_local_tool'
+        ? Promise.resolve()
+        : Promise.resolve([
+            { id: 'splash', installed: true, path: '/Users/u/.jane/splash/splash', version: '1.7.7', can_install: true, managed: true },
+          ])
+    )
+    await useLocalTools.getState().install('splash')
+    expect(useLocalTools.getState().installs.splash?.state).toBe('done')
   })
 
   it('keeps the installer error for the user', async () => {

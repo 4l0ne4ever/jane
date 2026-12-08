@@ -185,6 +185,28 @@ describe('estimateModelFit', () => {
     expect(estimateModelFit(9 * GB, 32768, hw)).not.toBe('green')
   })
 
+  it('treats a Vulkan DISCRETE_GPU (as Rust reports it) as not Apple Silicon', () => {
+    expect(
+      isAppleSilicon(
+        baseHardware({
+          os_type: 'macos',
+          cpu: { arch: 'arm64', core_count: 10, extensions: [], name: 'Apple M3', usage: 0 },
+          gpus: [
+            {
+              name: 'eGPU',
+              total_memory: 8 * 1024,
+              vendor: 'amd',
+              uuid: '1',
+              driver_version: '',
+              nvidia_info: null as never,
+              vulkan_info: { index: 0, device_id: 0, device_type: 'DISCRETE_GPU', api_version: '' },
+            },
+          ],
+        })
+      )
+    ).toBe(false)
+  })
+
   it('detects Apple Silicon for both arm64 and aarch64 even when integrated Apple GPU is reported', () => {
     expect(
       isAppleSilicon(
@@ -202,7 +224,7 @@ describe('estimateModelFit', () => {
               vulkan_info: {
                 index: 0,
                 device_id: 0,
-                device_type: 'integrated',
+                device_type: 'INTEGRATED_GPU',
                 api_version: '',
               },
             },

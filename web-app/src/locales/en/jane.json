@@ -14,7 +14,8 @@
     "filterLabel": "Device fit",
     "filterAll": "All models",
     "filterSmooth": "Runs smoothly",
-    "filterRunnable": "Runs smoothly or OK"
+    "filterRunnable": "Runs smoothly or OK",
+    "uncalibratedNote": "Engines not marked “measured” use a rough default until you chat with a model on them; each real reply refines that engine's figure."
   },
   "runtimes": {
     "nav": "Engines",
@@ -87,7 +88,12 @@
     "downloadStarted": "Downloading {{model}} into {{name}}. Progress is under \"Downloads\".",
     "ollamaPickTag": "Versions of {{name}}: bigger is smarter but needs more memory",
     "ollamaSearching": "Searching the Ollama library…",
-    "ollamaNoMatch": "No match. Check the name on ollama.com/search."
+    "ollamaNoMatch": "No match. Check the name on ollama.com/search.",
+    "stillRunning": "{{name}} is still running. It may have been started by another user or service — stop it there.",
+    "splashNotPinned": "This Splash {{version}} is not Jane's build ({{tag}}), so token logprobs may not work. Install Jane's build to use them (needs Xcode and Python 3.12+).",
+    "splashInstallPinned": "Install Jane's Splash",
+    "logprobsSummary": "{{count}} tokens · avg {{avg}}%",
+    "logprobsTruncated": "{{count}} more not saved"
   },
   "splash": {
     "title": "Starting Jane",

@@ -1,6 +1,11 @@
 import { type UIMessage } from '@ai-sdk/react'
 import { OLLAMA_DEFAULT_CONTEXT, ollamaServedContext } from '@/lib/localRuntimes'
-import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
+import { useSplashLiveLogprobs } from '@/hooks/useSplashLogprobs'
+import {
+  bindSplashLogprobsToThread,
+  compactLogprobs,
+  getSplashLogprobsCollector,
+} from '@/lib/splashLogprobs'
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import {
   convertToModelMessages,
@@ -1516,6 +1521,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (app.currentStreamThreadId === threadId) {
       app.setCurrentStreamThreadId(undefined)
     }
+    useSplashLiveLogprobs.getState().clearLive(threadId)
   }
 
   private async openStream(
@@ -1616,6 +1622,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         providerId,
         options.abortSignal
       )
+      if (providerId === 'splash') {
+        bindSplashLogprobsToThread(this.model, threadId)
+      }
       this.setLoadingModel(threadId, false)
       this.setModelLoadProgress(threadId, undefined)
     } catch (error) {
@@ -1799,8 +1808,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     useAppState.getState().updateLiveTokenStats(undefined)
     useAppState.getState().updateThreadLiveTokenStats(threadId, undefined)
 
+    // Pinned for this turn: a later turn on the same transport replaces
+    // this.model, and the logprobs belong to the model that produced them.
+    const turnModel = this.model
     const result = streamText({
-      model: this.model,
+      model: turnModel,
       messages: modelMessages,
       abortSignal: options.abortSignal,
       // Hosted providers keep the SDK's two backoff retries for transient
@@ -1843,9 +1855,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         const meta = stepMetadata.onPart(part)
         if (part.type === 'finish' && meta) {
           if (effectiveProviderName === 'splash') {
-            const logprobs = useSplashLogprobs.getState().latest
-            if (logprobs.length > 0) {
-              Object.assign(meta, { logprobs })
+            const collected = getSplashLogprobsCollector(turnModel)?.tokens
+            if (collected && collected.length > 0) {
+              Object.assign(meta, { logprobs: compactLogprobs(collected) })
             }
           }
           recordGeneration(effectiveProviderName, modelId, meta, async (id) => {

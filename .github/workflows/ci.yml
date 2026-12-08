@@ -54,6 +54,49 @@ jobs:
       - name: Test tauri-plugin-vector-db
         run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-vector-db/Cargo.toml
 
+  # The app crate itself: local tools (install/start/stop engines), the Local
+  # API Server (LAN + API key), downloads, the agent loop. The plugin-only job
+  # above never compiles any of it, so its unit tests only ran on someone's
+  # laptop. Linux only: it is the slowest build, and the release workflow
+  # still builds this crate on all three OSes.
+  app-tests:
+    name: Rust App Tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+      # No debuginfo: most of a debug target dir, and so of the cache below.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Install Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev patchelf libasound2-dev bubblewrap
+          # The agent's shell sandbox (bubblewrap) needs unprivileged user namespaces.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Plugin-install tests commit inside fixture repositories.
+      - name: Configure a git identity for test fixtures
+        run: |
+          git config --global user.email "ci@users.noreply.github.com"
+          git config --global user.name "Jane CI"
+      - uses: actions/cache@v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target
+          key: rust-app-tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
+          restore-keys: rust-app-tests-${{ runner.os }}-
+      # build.rs checks that the bundled binaries, icons and web-app/dist exist;
+      # none are built here, so stand-ins are created.
+      - name: Create Tauri resource stubs
+        run: node scripts/stub-tauri-resources.mjs
+      # One thread: some tests set process-wide state (env vars, global config).
+      - name: Test the app crate
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
+
   version-check:
     name: Version Sync Check
     runs-on: ubuntu-latest

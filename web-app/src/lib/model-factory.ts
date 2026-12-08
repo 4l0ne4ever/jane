@@ -85,6 +85,14 @@ import { i18n } from '@/i18n/react-i18next-compat'
 import { useAppState } from '@/hooks/useAppState'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ensureAnthropicHeaders } from '@/lib/remoteModelCatalog'
+import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
+import {
+  appendToCollector,
+  createSplashLogprobsCollector,
+  extractChunkLogprobs,
+  registerSplashLogprobsCollector,
+  type SplashLogprobsCollector,
+} from '@/lib/splashLogprobs'
 
 /**
  * Llama.cpp timings structure from the response
@@ -933,6 +941,47 @@ function getReasoningTagName(modelId: string): string {
  * Factory for creating language models based on provider type.
  * Supports native AI SDK providers (Anthropic, Google) and OpenAI-compatible providers.
  */
+/**
+ * Adds `logprobs` (+ `top_logprobs`) to Splash chat requests while the user
+ * has Token logprobs on. Read at request time, so toggling applies to the next
+ * request without recreating the model.
+ */
+export function withSplashLogprobsRequest(
+  inner: typeof globalThis.fetch
+): typeof globalThis.fetch {
+  return async (input, init) => {
+    const { enabled, topLogprobs } = useSplashLogprobs.getState()
+    if (!enabled || typeof init?.body !== 'string') return inner(input, init)
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (!/\/chat\/completions(?:\?|$)/.test(url)) return inner(input, init)
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(init.body) as Record<string, unknown>
+    } catch {
+      return inner(input, init)
+    }
+    parsed.logprobs = true
+    if (topLogprobs > 0) parsed.top_logprobs = topLogprobs
+    return inner(input, { ...init, body: JSON.stringify(parsed) })
+  }
+}
+
+/** Gathers the logprobs Splash streams back into this turn's collector. */
+export function splashLogprobsExtractor(collector: SplashLogprobsCollector): MetadataExtractor {
+  return {
+    extractMetadata: async ({ parsedBody }: { parsedBody: unknown }) => {
+      appendToCollector(collector, extractChunkLogprobs(parsedBody))
+      return undefined
+    },
+    createStreamExtractor: () => ({
+      processChunk: (parsedChunk: unknown) => {
+        appendToCollector(collector, extractChunkLogprobs(parsedChunk))
+      },
+      buildMetadata: () => undefined,
+    }),
+  }
+}
+
 export class ModelFactory {
   /**
    * Create a language model instance based on the provider configuration
@@ -995,6 +1044,9 @@ export class ModelFactory {
 
       case 'xai':
         return this.createXaiModel(modelId, provider, parameters)
+
+      case 'splash':
+        return this.createSplashModel(modelId, provider, parameters)
 
       default:
         return this.createOpenAICompatibleModel(modelId, provider, parameters)
@@ -1386,13 +1438,37 @@ export class ModelFactory {
   }
 
   /**
+   * Create a Splash model. Splash speaks the OpenAI API; on top of that, when
+   * the user turned Token logprobs on, every request of this turn asks for
+   * `logprobs` and the streamed tokens are gathered in a collector owned by
+   * this model instance (see `lib/splashLogprobs`).
+   */
+  private static createSplashModel(
+    modelId: string,
+    provider: ProviderObject,
+    parameters: Record<string, unknown> = {}
+  ): LanguageModel {
+    const collector = createSplashLogprobsCollector()
+    const model = this.createOpenAICompatibleModel(modelId, provider, parameters, getRuntimeFetch(), {
+      wrapFetch: (inner) => withSplashLogprobsRequest(inner),
+      metadataExtractor: splashLogprobsExtractor(collector),
+    })
+    registerSplashLogprobsCollector(model, collector)
+    return model
+  }
+
+  /**
    * Create an OpenAI-compatible model for providers that support the OpenAI API format
    */
   private static createOpenAICompatibleModel(
     modelId: string,
     provider: ProviderObject,
     parameters: Record<string, unknown> = {},
-    baseFetch: typeof globalThis.fetch = getRuntimeFetch()
+    baseFetch: typeof globalThis.fetch = getRuntimeFetch(),
+    extra: {
+      wrapFetch?: (inner: typeof globalThis.fetch) => typeof globalThis.fetch
+      metadataExtractor?: MetadataExtractor
+    } = {}
   ): LanguageModel {
     const headers: Record<string, string> = {}
 
@@ -1424,6 +1500,7 @@ export class ModelFactory {
     if (provider.provider === 'groq' || shouldStripReasoningFromContext()) {
       fetchImpl = withAssistantReasoningStripped(fetchImpl)
     }
+    if (extra.wrapFetch) fetchImpl = extra.wrapFetch(fetchImpl)
 
     const openAICompatible = createOpenAICompatible({
       name: provider.provider,
@@ -1433,7 +1510,9 @@ export class ModelFactory {
       fetch: fetchImpl,
     })
 
-    const model = openAICompatible.languageModel(modelId)
+    const model = extra.metadataExtractor
+      ? openAICompatible.languageModel(modelId, { metadataExtractor: extra.metadataExtractor })
+      : openAICompatible.languageModel(modelId)
 
     return wrapLanguageModel({
       model,

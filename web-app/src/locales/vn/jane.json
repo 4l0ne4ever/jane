@@ -14,7 +14,8 @@
     "filterLabel": "Độ phù hợp",
     "filterAll": "Tất cả model",
     "filterSmooth": "Chạy mượt",
-    "filterRunnable": "Chạy mượt hoặc chạy được"
+    "filterRunnable": "Chạy mượt hoặc chạy được",
+    "uncalibratedNote": "Engine chưa có nhãn “đã đo” dùng hệ số ước lượng mặc định; mỗi lần bạn chat thật bằng engine đó, con số sẽ được hiệu chỉnh lại."
   },
   "runtimes": {
     "nav": "Engine",
@@ -87,7 +88,12 @@
     "downloadStarted": "Đang tải {{model}} về {{name}}. Xem tiến độ ở mục \"Đang tải xuống\".",
     "ollamaPickTag": "Các phiên bản của {{name}}: lớn hơn thì thông minh hơn nhưng tốn bộ nhớ hơn",
     "ollamaSearching": "Đang tìm trong thư viện Ollama…",
-    "ollamaNoMatch": "Không tìm thấy. Kiểm tra tên trên ollama.com/search."
+    "ollamaNoMatch": "Không tìm thấy. Kiểm tra tên trên ollama.com/search.",
+    "stillRunning": "{{name}} vẫn đang chạy. Có thể nó được khởi động bởi người dùng hoặc dịch vụ khác — hãy dừng ở đó.",
+    "splashNotPinned": "Splash {{version}} này không phải bản của Jane ({{tag}}) nên token logprobs có thể không hoạt động. Cài bản của Jane để dùng (cần Xcode và Python 3.12+).",
+    "splashInstallPinned": "Cài Splash của Jane",
+    "logprobsSummary": "{{count}} token · trung bình {{avg}}%",
+    "logprobsTruncated": "còn {{count}} token không được lưu"
   },
   "splash": {
     "title": "Đang khởi động Jane",

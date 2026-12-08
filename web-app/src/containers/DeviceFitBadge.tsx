@@ -115,6 +115,9 @@ export const DeviceFitBadge = memo(function DeviceFitBadge({
               </div>
             </div>
           )}
+          {engineSpeeds.some((item) => !item.calibrated) && engineSpeeds.length > 1 && (
+            <p className="mt-1.5 opacity-70">{t('jane:fit.uncalibratedNote')}</p>
+          )}
           <p className="mt-1.5 opacity-70">{t('jane:fit.estimated')}</p>
         </TooltipContent>
       </Tooltip>
