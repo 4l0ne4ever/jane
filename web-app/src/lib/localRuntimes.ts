@@ -301,6 +301,39 @@ export async function releaseSplashMemory(
   }
 }
 
+/** Unloads a loaded Ollama model from memory (keep_alive: 0) without deleting its files. */
+export async function unloadOllamaModel(
+  model: string,
+  host = LOCAL_RUNTIMES.ollama.defaultHost
+): Promise<void> {
+  const res = await localFetch(`${host}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, keep_alive: 0 }),
+  }, 15_000)
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(text || `Ollama refused to unload model (HTTP ${res.status})`)
+  }
+}
+
+/** Unloads a running model from memory on any supported external runtime without deleting it. */
+export async function unloadRuntimeModel(
+  runtime: LocalRuntimeId,
+  modelId: string,
+  host?: string
+): Promise<void> {
+  if (runtime === 'ollama') {
+    await unloadOllamaModel(modelId, host ?? LOCAL_RUNTIMES.ollama.defaultHost)
+    return
+  }
+  if (runtime === 'lmstudio') {
+    await invoke('unload_lmstudio_model', { modelKey: modelId })
+    return
+  }
+  await releaseSplashMemory(host ?? LOCAL_RUNTIMES.splash.defaultHost)
+}
+
 export const SPLASH_SUGGESTIONS = [
   { model: 'unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M', note: 'MoE 35B-A3B · 24 GB+ Mac' },
   { model: 'unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M', note: 'Dense 27B · 24 GB+ Mac' },

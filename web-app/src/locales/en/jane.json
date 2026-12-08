@@ -54,6 +54,12 @@
     "openHub": "Find models in the Hub →",
     "runtimesHeading": "Built into Jane",
     "stopped": "Stopped",
+    "stop": "Stop",
+    "stopping": "Stopping…",
+    "stoppedSuccess": "Stopped {{name}}.",
+    "unloadModel": "Unload",
+    "unloadModelHint": "Unload from memory without deleting the model file",
+    "unloadedModel": "Unloaded {{model}} from memory.",
     "notInstalled": "Not installed",
     "stoppedHelp": {
       "ollama": "Ollama is installed but not running. Start it to use and pull its models.",

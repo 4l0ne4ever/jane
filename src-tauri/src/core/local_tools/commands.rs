@@ -19,6 +19,7 @@ struct InstallEvent {
 }
 
 static INSTALLING: Mutex<Option<HashSet<LocalTool>>> = Mutex::new(None);
+static SPLASH_CHILD_PID: Mutex<Option<u32>> = Mutex::new(None);
 
 /// Releases `tool` from `INSTALLING` even if the install future is cancelled or panics.
 struct InstallGuard(LocalTool);
@@ -551,9 +552,172 @@ pub async fn serve_splash_model<R: Runtime>(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Could not start splash serve: {e}"))?;
+    let pid = child.id();
+    if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
+        *guard = pid;
+    }
     tokio::spawn(async move {
         let _ = child.wait().await;
+        if let Ok(mut guard) = SPLASH_CHILD_PID.lock() {
+            if *guard == pid {
+                *guard = None;
+            }
+        }
     });
+    Ok(())
+}
+
+/// Stops a running local runtime without removing any downloaded models.
+#[tauri::command]
+pub async fn stop_local_tool<R: Runtime>(
+    window: WebviewWindow<R>,
+    tool: LocalTool,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    if matches!(tool, LocalTool::Hf) {
+        return Err("hf is a CLI, not a background runtime".into());
+    }
+    let home = home()?;
+    log::info!("local tools: stopping {tool:?}");
+
+    match tool {
+        LocalTool::Hf => unreachable!(),
+        LocalTool::Lmstudio => {
+            let path = locate(LocalTool::Lmstudio, &home)
+                .ok_or("LM Studio CLI is not installed")?;
+            let mut cmd = Command::new(&path);
+            cmd.args(["server", "stop"])
+                .env("PATH", installer_path(&home))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000);
+            let out = tokio::time::timeout(Duration::from_secs(30), cmd.output())
+                .await
+                .map_err(|_| "Timed out stopping LM Studio server".to_string())?
+                .map_err(|e| format!("Could not run lms server stop: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if err.is_empty() {
+                    "LM Studio failed to stop server".into()
+                } else {
+                    err
+                });
+            }
+        }
+        LocalTool::Ollama => {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = Command::new("/usr/bin/osascript")
+                    .args(["-e", "quit app \"Ollama\""])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+                let _ = Command::new("/usr/bin/pkill")
+                    .args(["-x", "ollama"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let _ = Command::new("pkill")
+                    .args(["-x", "ollama"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+            }
+            #[cfg(windows)]
+            {
+                for image in ["ollama.exe", "ollama app.exe"] {
+                    let mut cmd = Command::new("taskkill");
+                    cmd.args(["/IM", image, "/F"])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .creation_flags(0x0800_0000);
+                    let _ = cmd.status().await;
+                }
+            }
+        }
+        LocalTool::Splash => {
+            #[cfg(target_os = "macos")]
+            {
+                let tracked_pid = SPLASH_CHILD_PID.lock().ok().and_then(|mut g| g.take());
+                if let Some(pid) = tracked_pid {
+                    let _ = Command::new("/bin/kill")
+                        .args(["-TERM", &pid.to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .await;
+                }
+                let _ = Command::new("/usr/bin/osascript")
+                    .args(["-e", "quit app \"Splash\""])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+                let _ = Command::new("/usr/bin/pkill")
+                    .args(["-f", "splash.*serve"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err("Splash is only supported on Apple Silicon macOS".into());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Unloads a loaded LM Studio model from memory without deleting its files on disk.
+#[tauri::command]
+pub async fn unload_lmstudio_model<R: Runtime>(
+    window: WebviewWindow<R>,
+    model_key: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    validate_model_key(&model_key)?;
+    let home = home()?;
+    let path = locate(LocalTool::Lmstudio, &home).ok_or("LM Studio CLI is not installed")?;
+    let mut cmd = Command::new(&path);
+    cmd.args(["unload", model_key.as_str()])
+        .env("PATH", installer_path(&home))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    log::info!("local tools: unloading LM Studio model {model_key}");
+    let out = tokio::time::timeout(Duration::from_secs(20), cmd.output())
+        .await
+        .map_err(|_| "LM Studio did not answer".to_string())?
+        .map_err(|e| format!("Could not run lms unload: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "LM Studio failed to unload model".into()
+        } else {
+            err
+        });
+    }
     Ok(())
 }
 

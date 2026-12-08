@@ -2,7 +2,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/shallow'
-import { Check, ChevronDown, ChevronRight, Download, ExternalLink, Loader, Play, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Download, ExternalLink, Loader, Play, RefreshCw, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { route } from '@/constants/routes'
 import HeaderPage from '@/containers/HeaderPage'
@@ -28,6 +28,7 @@ import {
   listGgufFiles,
   releaseSplashMemory,
   searchHuggingFace,
+  unloadRuntimeModel,
   type HfGgufFile,
   type HfGgufRepo,
   type LocalRuntimeId,
@@ -229,13 +230,42 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   const job = useLocalTools((s) => s.installs[id])
   const install = useLocalTools((s) => s.install)
   const start = useLocalTools((s) => s.start)
+  const stop = useLocalTools((s) => s.stop)
   const serveSplash = useLocalTools((s) => s.serveSplash)
+  const refreshRuntime = useLocalRuntimes((s) => s.refresh)
   const logprobsEnabled = useSplashLogprobs((s) => s.enabled)
   const setLogprobsEnabled = useSplashLogprobs((s) => s.setEnabled)
   const [starting, setStarting] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [releasing, setReleasing] = useState(false)
+  const [unloadingId, setUnloadingId] = useState<string | null>(null)
   const [splashModel, setSplashModel] = useState('')
   const [showAllModels, setShowAllModels] = useState(false)
+
+  const onStop = async () => {
+    setStopping(true)
+    try {
+      await stop(id)
+      toast.success(t('jane:runtimes.stoppedSuccess', { name: info.name }))
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setStopping(false)
+    }
+  }
+
+  const onUnloadModel = async (modelId: string) => {
+    setUnloadingId(modelId)
+    try {
+      await unloadRuntimeModel(id, modelId, runtimeHost(id))
+      await refreshRuntime(id)
+      toast.success(t('jane:runtimes.unloadedModel', { model: modelId }))
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setUnloadingId(null)
+    }
+  }
 
   const onReleaseMemory = async () => {
     setReleasing(true)
@@ -309,16 +339,31 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
             )}
           </div>
         </div>
-        {state.running && id === 'splash' && (
-          <div className="shrink-0">
+        {state.running && (
+          <div className="shrink-0 flex items-center gap-1.5">
+            {id === 'splash' && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={releasing || stopping}
+                onClick={() => void onReleaseMemory()}
+              >
+                {releasing && <Loader className="size-3.5 animate-spin" />}
+                {t('jane:runtimes.splashReleaseMemory')}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
-              disabled={releasing}
-              onClick={() => void onReleaseMemory()}
+              disabled={stopping}
+              onClick={() => void onStop()}
             >
-              {releasing && <Loader className="size-3.5 animate-spin" />}
-              {t('jane:runtimes.splashReleaseMemory')}
+              {stopping ? (
+                <Loader className="size-3.5 animate-spin" />
+              ) : (
+                <Square className="size-3" />
+              )}
+              {stopping ? t('jane:runtimes.stopping') : t('jane:runtimes.stop')}
             </Button>
           </div>
         )}
@@ -452,9 +497,25 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                     ) : null}
                     {m.embedding && <span>{t('jane:runtimes.embedding')}</span>}
                     {m.loaded && (
-                      <span className="text-green-700 dark:text-green-400">
-                        {t('jane:runtimes.loaded')}
-                      </span>
+                      <>
+                        <span className="text-green-700 dark:text-green-400">
+                          {t('jane:runtimes.loaded')}
+                        </span>
+                        <button
+                          type="button"
+                          title={t('jane:runtimes.unloadModelHint')}
+                          disabled={unloadingId === m.id}
+                          onClick={() => void onUnloadModel(m.id)}
+                          className="inline-flex items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50"
+                        >
+                          {unloadingId === m.id ? (
+                            <Loader className="size-2.5 animate-spin" />
+                          ) : (
+                            <Square className="size-2.5" />
+                          )}
+                          {t('jane:runtimes.unloadModel')}
+                        </button>
+                      </>
                     )}
                   </div>
                 </li>

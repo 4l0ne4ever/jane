@@ -54,6 +54,12 @@
     "openHub": "Tìm model trong Hub →",
     "runtimesHeading": "Tích hợp sẵn trong Jane",
     "stopped": "Đã dừng",
+    "stop": "Dừng",
+    "stopping": "Đang dừng…",
+    "stoppedSuccess": "Đã dừng {{name}}.",
+    "unloadModel": "Dừng model",
+    "unloadModelHint": "Giải phóng khỏi RAM/VRAM mà không xoá file model",
+    "unloadedModel": "Đã giải phóng {{model}} khỏi bộ nhớ.",
     "notInstalled": "Chưa cài",
     "stoppedHelp": {
       "ollama": "Ollama đã cài nhưng chưa chạy. Bấm Khởi động để dùng và tải model.",

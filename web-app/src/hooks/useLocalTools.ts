@@ -32,6 +32,7 @@ interface LocalToolsState {
   detect: () => Promise<void>
   install: (id: LocalToolId) => Promise<void>
   start: (id: Exclude<LocalToolId, 'hf'>) => Promise<void>
+  stop: (id: Exclude<LocalToolId, 'hf'>) => Promise<void>
   serveSplash: (model: string, port?: number) => Promise<void>
 }
 
@@ -144,6 +145,22 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     try {
       await invoke('start_local_tool', { tool: id })
       await waitForRuntime(id, 20_000)
+    } finally {
+      startingTools.delete(id)
+    }
+  },
+
+  stop: async (id) => {
+    if (startingTools.has(id)) return
+    startingTools.add(id)
+    try {
+      await invoke('stop_local_tool', { tool: id })
+      const until = Date.now() + 10_000
+      while (Date.now() < until) {
+        await useLocalRuntimes.getState().refresh(id)
+        if (!useLocalRuntimes.getState().runtimes[id].running) return
+        await new Promise((r) => setTimeout(r, 1000))
+      }
     } finally {
       startingTools.delete(id)
     }
