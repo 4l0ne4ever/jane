@@ -7,7 +7,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useDeviceFit } from '@/hooks/useDeviceProfile'
-import type { DeviceFit } from '@/lib/deviceProfile'
+import type { DeviceFit, InferenceEngineId, ModelWeightFormat } from '@/lib/deviceProfile'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 
 const STYLES: Record<Exclude<DeviceFit, 'unknown'>, string> = {
@@ -26,6 +26,10 @@ const DOTS: Record<Exclude<DeviceFit, 'unknown'>, string> = {
 interface DeviceFitBadgeProps {
   modelBytes: number | null | undefined
   ctxLength?: number
+  /** Active inference engine for the primary pill estimate (defaults to llama.cpp). */
+  engine?: InferenceEngineId
+  /** Weight format filter so only compatible engines are shown in the breakdown. */
+  format?: ModelWeightFormat
   /** Hide the tok/s estimate (for tight rows). */
   compact?: boolean
   className?: string
@@ -34,11 +38,19 @@ interface DeviceFitBadgeProps {
 export const DeviceFitBadge = memo(function DeviceFitBadge({
   modelBytes,
   ctxLength,
+  engine,
+  format,
   compact,
   className,
 }: DeviceFitBadgeProps) {
   const { t } = useTranslation()
-  const { fit, tokensPerSecond } = useDeviceFit(modelBytes, ctxLength)
+  const activeEngine: InferenceEngineId = engine ?? 'llamacpp'
+  const { fit, tokensPerSecond, engineSpeeds } = useDeviceFit(
+    modelBytes,
+    ctxLength,
+    activeEngine,
+    format
+  )
   if (fit === 'unknown') return null
 
   const tps = tokensPerSecond != null ? Math.max(1, Math.round(tokensPerSecond)) : null
@@ -71,9 +83,39 @@ export const DeviceFitBadge = memo(function DeviceFitBadge({
             )}
           </span>
         </TooltipTrigger>
-        <TooltipContent className="max-w-64">
+        <TooltipContent className="max-w-72">
           <p>{t(tooltipKey, { tps: tps ?? '?' })}</p>
-          <p className="mt-1 opacity-70">{t('jane:fit.estimated')}</p>
+          {engineSpeeds.length > 1 && (
+            <div className="mt-2 pt-2 border-t border-border/40 space-y-1">
+              <p className="text-[10px] uppercase tracking-wide opacity-70">
+                {t('jane:fit.byEngine')}
+              </p>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                {engineSpeeds.map((item) => {
+                  const rounded = Math.max(1, Math.round(item.tokensPerSecond))
+                  const isActive = item.engine === activeEngine
+                  return (
+                    <div
+                      key={item.engine}
+                      className={cn(
+                        'contents',
+                        isActive ? 'font-semibold' : 'opacity-80'
+                      )}
+                    >
+                      <span className="truncate">
+                        {item.label}
+                        {item.calibrated ? ` (${t('jane:fit.measured')})` : ''}
+                      </span>
+                      <span className="font-mono text-right">
+                        {t('jane:fit.tps', { tps: rounded })}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          <p className="mt-1.5 opacity-70">{t('jane:fit.estimated')}</p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

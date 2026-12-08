@@ -215,7 +215,7 @@ export function OllamaModelCombobox({
                           <span className="font-mono text-xs tabular-nums text-muted-foreground">
                             {formatBytes(opt.tag.sizeBytes)}
                           </span>
-                          <DeviceFitBadge compact modelBytes={opt.tag.sizeBytes} />
+                          <DeviceFitBadge compact engine="ollama" format="gguf" modelBytes={opt.tag.sizeBytes} />
                         </>
                       )}
                     </>

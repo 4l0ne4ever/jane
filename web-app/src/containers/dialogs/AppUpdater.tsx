@@ -18,8 +18,7 @@ const DialogAppUpdater = () => {
   const [showReleaseNotes, setShowReleaseNotes] = useState(false)
 
   const handleUpdate = () => {
-    downloadAndInstallUpdate()
-    setRemindMeLater(true)
+    void downloadAndInstallUpdate()
   }
 
   const { release, fetchLatestRelease } = useReleaseNotes()
@@ -116,7 +115,11 @@ const DialogAppUpdater = () => {
                     size="sm"
                   >
                     {updateState.isDownloading
-                      ? t('updater:downloading')
+                      ? `${t('updater:downloading')}${
+                          updateState.downloadProgress > 0
+                            ? ` ${Math.round(updateState.downloadProgress * 100)}%`
+                            : ''
+                        }`
                       : t('updater:updateNow')}
                   </Button>
                 </div>

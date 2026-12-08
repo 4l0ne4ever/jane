@@ -227,13 +227,32 @@ echo "Installed to $DEST/Ollama.app, starting it..."
         }
         LocalTool::Splash if cfg!(target_os = "macos") => {
             let script = r#"set -euo pipefail
-if command -v brew >/dev/null 2>&1; then
-  echo "Installing Splash via Homebrew..."
-  brew install incoai/tap/splash
-else
-  echo "Homebrew is required to install the splash CLI. Install Homebrew from https://brew.sh or download Splash.dmg from https://github.com/4l0ne4ever/splashLogprob/releases" >&2
+SPLASH_REPO="https://github.com/4l0ne4ever/splashLogprob.git"
+SPLASH_TAG="v1.7.7-logprobs.1"
+SPLASH_DIR="$HOME/.jane/splash"
+BIN_DIR="$HOME/.local/bin"
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "git is required to install Splash ($SPLASH_TAG). Install Xcode Command Line Tools first (xcode-select --install)." >&2
   exit 1
 fi
+
+mkdir -p "$HOME/.jane" "$BIN_DIR"
+if [ -d "$SPLASH_DIR/.git" ]; then
+  echo "Updating Splash repository to $SPLASH_TAG..."
+  git -C "$SPLASH_DIR" fetch --tags --force origin
+  git -C "$SPLASH_DIR" checkout --force "$SPLASH_TAG"
+else
+  echo "Cloning Splash ($SPLASH_TAG) from $SPLASH_REPO..."
+  rm -rf "$SPLASH_DIR"
+  git clone --depth 1 --branch "$SPLASH_TAG" "$SPLASH_REPO" "$SPLASH_DIR"
+fi
+
+echo "Building Splash $SPLASH_TAG (Python venv + Metal kernels + engine)..."
+make -C "$SPLASH_DIR" install-environment all
+chmod +x "$SPLASH_DIR/splash"
+ln -sf "$SPLASH_DIR/splash" "$BIN_DIR/splash"
+echo "Installed Splash $SPLASH_TAG to $BIN_DIR/splash"
 "#;
             let mut cmd = Command::new("/bin/bash");
             cmd.args(["-c", script]);

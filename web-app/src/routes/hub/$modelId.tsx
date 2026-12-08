@@ -446,6 +446,8 @@ function HubModelDetailContent() {
                                 </span>
                                 <DeviceFitBadge
                                   compact
+                                  engine={modelData?.is_mlx ? 'mlx' : 'llamacpp'}
+                                  format={modelData?.is_mlx ? 'mlx' : 'gguf'}
                                   modelBytes={parseFileSize(variant.file_size)}
                                 />
                               </div>

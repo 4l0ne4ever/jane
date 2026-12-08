@@ -99,7 +99,11 @@ export const HubModelCard = memo(function HubModelCard({
               <span className="text-muted-foreground font-medium text-xs">
                 {derived.sizeLabel}
               </span>
-              <DeviceFitBadge modelBytes={derived.bytes} />
+              <DeviceFitBadge
+                modelBytes={derived.bytes}
+                engine={model.is_mlx ? 'mlx' : 'llamacpp'}
+                format={model.is_mlx ? 'mlx' : 'gguf'}
+              />
               <ModelInfoHoverCard
                 model={model}
                 defaultModelQuantizations={DEFAULT_MODEL_QUANTIZATIONS}

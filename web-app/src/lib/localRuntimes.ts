@@ -38,7 +38,7 @@ export const LOCAL_RUNTIMES: Record<LocalRuntimeId, LocalRuntimeInfo> = {
     id: 'splash',
     name: 'Splash',
     defaultHost: 'http://127.0.0.1:8000',
-    installUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases',
+    installUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases/tag/v1.7.7-logprobs.1',
   },
 }
 

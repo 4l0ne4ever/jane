@@ -9,7 +9,11 @@ import {
   estimateBandwidth,
   predictTokensPerSecond,
   updateCalibration,
+  ENGINE_SPEED_META,
+  type EngineCalibrationMap,
   type FitResult,
+  type InferenceEngineId,
+  type ModelWeightFormat,
 } from '@/lib/deviceProfile'
 import { useHardware, type HardwareData } from '@/hooks/useHardware'
 
@@ -24,13 +28,16 @@ interface DeviceProfileState {
   /** observed tok/s / predicted tok/s, learned from real chats. */
   calibration: number
   calibrationSamples: number
+  /** Per-engine observed/predicted speed factors learned from real chats. */
+  engineCalibrations: EngineCalibrationMap
   running: boolean
   runBenchmark: () => Promise<void>
   ensureBenchmark: () => void
   recordObservation: (
     hardware: HardwareData,
     modelBytes: number,
-    observedTps: number
+    observedTps: number,
+    engine?: InferenceEngineId
   ) => void
   resetCalibration: () => void
 }
@@ -56,6 +63,7 @@ export const useDeviceProfile = create<DeviceProfileState>()(
       benchmarkedOn: null,
       calibration: 1,
       calibrationSamples: 0,
+      engineCalibrations: {},
       running: false,
 
       runBenchmark: async () => {
@@ -78,7 +86,9 @@ export const useDeviceProfile = create<DeviceProfileState>()(
             benchmarkedAt: Date.now(),
             benchmarkedOn: hardwareFingerprint(hw),
             // Calibration learned on other hardware does not transfer.
-            ...(changed ? { calibration: 1, calibrationSamples: 0 } : {}),
+            ...(changed
+              ? { calibration: 1, calibrationSamples: 0, engineCalibrations: {} }
+              : {}),
           })
         } finally {
           set({ running: false })
@@ -106,18 +116,41 @@ export const useDeviceProfile = create<DeviceProfileState>()(
         }
       },
 
-      recordObservation: (hardware, modelBytes, observedTps) => {
-        const { calibration, calibrationSamples, cpuBenchmarkGbps, gpuBenchmarkGbps } = get()
+      recordObservation: (hardware, modelBytes, observedTps, engine) => {
+        const {
+          calibration,
+          calibrationSamples,
+          engineCalibrations,
+          cpuBenchmarkGbps,
+          gpuBenchmarkGbps,
+        } = get()
         const bw = estimateBandwidth(hardware, modelBytes, {
           cpuGbps: cpuBenchmarkGbps,
           gpuGbps: gpuBenchmarkGbps,
         })
         const predicted = predictTokensPerSecond(modelBytes, bw, 1)
-        const next = updateCalibration(calibration, calibrationSamples, observedTps, predicted)
-        set({ calibration: next, calibrationSamples: calibrationSamples + 1 })
+        const patch: Partial<DeviceProfileState> = {}
+        if (!engine || engine === 'llamacpp' || engine === 'ollama') {
+          const next = updateCalibration(calibration, calibrationSamples, observedTps, predicted)
+          patch.calibration = next
+          patch.calibrationSamples = calibrationSamples + 1
+        }
+        if (engine && engine in ENGINE_SPEED_META) {
+          const prev = engineCalibrations[engine] ?? {
+            factor: ENGINE_SPEED_META[engine].defaultMultiplier,
+            samples: 0,
+          }
+          const nextFactor = updateCalibration(prev.factor, prev.samples, observedTps, predicted)
+          patch.engineCalibrations = {
+            ...engineCalibrations,
+            [engine]: { factor: nextFactor, samples: prev.samples + 1 },
+          }
+        }
+        set(patch)
       },
 
-      resetCalibration: () => set({ calibration: 1, calibrationSamples: 0 }),
+      resetCalibration: () =>
+        set({ calibration: 1, calibrationSamples: 0, engineCalibrations: {} }),
     }),
     {
       name: localStorageKey.deviceProfile,
@@ -129,6 +162,7 @@ export const useDeviceProfile = create<DeviceProfileState>()(
         benchmarkedOn: s.benchmarkedOn,
         calibration: s.calibration,
         calibrationSamples: s.calibrationSamples,
+        engineCalibrations: s.engineCalibrations,
       }),
     }
   )
@@ -139,9 +173,10 @@ export function useMeasuredProfile() {
   const cpuBenchmarkGbps = useDeviceProfile((s) => s.cpuBenchmarkGbps)
   const gpuBenchmarkGbps = useDeviceProfile((s) => s.gpuBenchmarkGbps)
   const calibration = useDeviceProfile((s) => s.calibration)
+  const engineCalibrations = useDeviceProfile((s) => s.engineCalibrations)
   return useMemo(
-    () => ({ cpuBenchmarkGbps, gpuBenchmarkGbps, calibration }),
-    [cpuBenchmarkGbps, gpuBenchmarkGbps, calibration]
+    () => ({ cpuBenchmarkGbps, gpuBenchmarkGbps, calibration, engineCalibrations }),
+    [cpuBenchmarkGbps, gpuBenchmarkGbps, calibration, engineCalibrations]
   )
 }
 
@@ -149,23 +184,34 @@ export function useMeasuredProfile() {
 export function assessWithProfile(
   modelBytes: number | null,
   hardware: HardwareData,
-  ctxLength?: number
+  ctxLength?: number,
+  engine?: InferenceEngineId,
+  format?: ModelWeightFormat
 ): FitResult {
-  const { cpuBenchmarkGbps, gpuBenchmarkGbps, calibration } = useDeviceProfile.getState()
+  const { cpuBenchmarkGbps, gpuBenchmarkGbps, calibration, engineCalibrations } =
+    useDeviceProfile.getState()
   return assessModel(modelBytes, hardware, {
     ctxLength,
     cpuBenchmarkGbps,
     gpuBenchmarkGbps,
     calibration,
+    engine,
+    engineCalibrations,
+    format,
   })
 }
 
 /** The device-fit verdict for a model size, subscribed to profile updates. */
-export function useDeviceFit(modelBytes: number | null | undefined, ctxLength?: number) {
+export function useDeviceFit(
+  modelBytes: number | null | undefined,
+  ctxLength?: number,
+  engine?: InferenceEngineId,
+  format?: ModelWeightFormat
+) {
   const hardware = useHardware((s) => s.hardwareData)
   const profile = useMeasuredProfile()
   return useMemo(
-    () => assessModel(modelBytes ?? null, hardware, { ctxLength, ...profile }),
-    [modelBytes, hardware, ctxLength, profile]
+    () => assessModel(modelBytes ?? null, hardware, { ctxLength, engine, format, ...profile }),
+    [modelBytes, hardware, ctxLength, engine, format, profile]
   )
 }

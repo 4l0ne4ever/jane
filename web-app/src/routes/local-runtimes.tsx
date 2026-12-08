@@ -438,7 +438,7 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                       {m.displayName}
                     </span>
                     {!m.embedding && (
-                      <DeviceFitBadge className="shrink-0" compact modelBytes={m.sizeBytes} />
+                      <DeviceFitBadge className="shrink-0" compact engine={id} modelBytes={m.sizeBytes} />
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
@@ -796,7 +796,7 @@ const QuantRow = memo(function QuantRow({ repoId, file }: { repoId: string; file
     <div className="flex flex-wrap items-center gap-2 text-sm py-1">
       <span className="font-mono text-foreground w-24">{file.quant}</span>
       <span className="font-mono tabular-nums text-muted-foreground w-20">{formatBytes(file.sizeBytes)}</span>
-      <DeviceFitBadge compact modelBytes={file.sizeBytes} />
+      <DeviceFitBadge compact format="gguf" modelBytes={file.sizeBytes} />
       <div className="flex gap-1.5 ml-auto">
         {RUNTIME_IDS.map((rid) => {
           const isRunning = running[rid]

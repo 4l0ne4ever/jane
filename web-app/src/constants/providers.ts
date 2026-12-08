@@ -98,7 +98,7 @@ export const predefinedProviders = [
     active: true,
     api_key: '',
     base_url: 'http://127.0.0.1:8000/v1',
-    explore_models_url: 'https://github.com/4l0ne4ever/splashLogprob#models',
+    explore_models_url: 'https://github.com/4l0ne4ever/splashLogprob/tree/v1.7.7-logprobs.1#models',
     provider: 'splash',
     settings: [
       {

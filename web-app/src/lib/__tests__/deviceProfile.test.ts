@@ -4,7 +4,9 @@ import {
   assessModel,
   classifyFit,
   estimateBandwidth,
+  estimateEngineSpeeds,
   predictTokensPerSecond,
+  supportedEnginesForHardware,
   updateCalibration,
 } from '../deviceProfile'
 
@@ -128,5 +130,48 @@ describe('updateCalibration', () => {
   })
   it('ignores empty observations', () => {
     expect(updateCalibration(1.2, 5, 0, 10)).toBe(1.2)
+  })
+})
+
+describe('estimateEngineSpeeds', () => {
+  it('includes MLX and Splash on Apple Silicon and excludes them on Windows', () => {
+    const m2 = mac('Apple M2', 16)
+    expect(supportedEnginesForHardware(m2)).toEqual([
+      'llamacpp',
+      'mlx',
+      'splash',
+      'ollama',
+      'lmstudio',
+    ])
+    expect(supportedEnginesForHardware(hw())).toEqual(['llamacpp', 'ollama', 'lmstudio'])
+    expect(supportedEnginesForHardware(m2, 'gguf')).toEqual([
+      'llamacpp',
+      'splash',
+      'ollama',
+      'lmstudio',
+    ])
+    expect(supportedEnginesForHardware(m2, 'mlx')).toEqual(['mlx', 'splash', 'lmstudio'])
+  })
+
+  it('uses per-engine calibration when available and keeps defaults for others', () => {
+    const m2 = mac('Apple M2', 16)
+    const speeds = estimateEngineSpeeds(4 * GB, m2, {
+      engineCalibrations: {
+        splash: { factor: 2.5, samples: 3 },
+      },
+    })
+    const llama = speeds.find((s) => s.engine === 'llamacpp')!
+    const splash = speeds.find((s) => s.engine === 'splash')!
+    expect(llama.calibrated).toBe(false)
+    expect(splash.calibrated).toBe(true)
+    expect(splash.tokensPerSecond).toBeGreaterThan(llama.tokensPerSecond * 2)
+  })
+
+  it('returns the requested engine speed as primary tokensPerSecond in assessModel', () => {
+    const m2 = mac('Apple M2', 16)
+    const asLlama = assessModel(4 * GB, m2, { engine: 'llamacpp' })
+    const asSplash = assessModel(4 * GB, m2, { engine: 'splash' })
+    expect(asSplash.tokensPerSecond!).toBeGreaterThan(asLlama.tokensPerSecond!)
+    expect(asSplash.engineSpeeds.length).toBe(5)
   })
 })

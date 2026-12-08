@@ -9,6 +9,8 @@
     "tooltipOk": "Chạy được nhưng sát bộ nhớ hoặc hơi chậm (khoảng {{tps}} token/giây). Nên tắt bớt ứng dụng khác.",
     "tooltipHeavy": "Có thể quá nặng hoặc quá chậm với máy này (khoảng {{tps}} token/giây). Hãy chọn model hoặc bản nén nhỏ hơn.",
     "estimated": "Ước tính từ phần cứng của bạn và tự hiệu chỉnh theo tốc độ thực tế khi chat.",
+    "byEngine": "Dự kiến theo từng engine",
+    "measured": "đã đo",
     "filterLabel": "Độ phù hợp",
     "filterAll": "Tất cả model",
     "filterSmooth": "Chạy mượt",

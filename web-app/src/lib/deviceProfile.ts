@@ -20,6 +20,56 @@ import {
 
 export type DeviceFit = 'smooth' | 'ok' | 'heavy' | 'unknown'
 
+export type InferenceEngineId = 'llamacpp' | 'mlx' | 'splash' | 'ollama' | 'lmstudio'
+
+export interface EngineSpeedEstimate {
+  engine: InferenceEngineId
+  label: string
+  tokensPerSecond: number
+  /** True when calibrated from real replies on this engine. */
+  calibrated: boolean
+}
+
+export type EngineCalibrationMap = Partial<
+  Record<InferenceEngineId, { factor: number; samples: number }>
+>
+
+export type ModelWeightFormat = 'gguf' | 'mlx' | 'any'
+
+export const ENGINE_SPEED_META: Record<
+  InferenceEngineId,
+  {
+    label: string
+    defaultMultiplier: number
+    appleSiliconOnly?: boolean
+    formats: readonly ('gguf' | 'mlx')[]
+  }
+> = {
+  llamacpp: { label: 'llama.cpp', defaultMultiplier: 1.0, formats: ['gguf'] },
+  mlx: { label: 'MLX', defaultMultiplier: 1.15, appleSiliconOnly: true, formats: ['mlx'] },
+  splash: {
+    label: 'Splash',
+    defaultMultiplier: 1.85,
+    appleSiliconOnly: true,
+    formats: ['gguf', 'mlx'],
+  },
+  ollama: { label: 'Ollama', defaultMultiplier: 0.95, formats: ['gguf'] },
+  lmstudio: { label: 'LM Studio', defaultMultiplier: 0.98, formats: ['gguf', 'mlx'] },
+}
+
+export function supportedEnginesForHardware(
+  hardware: HardwareData,
+  format: ModelWeightFormat = 'any'
+): InferenceEngineId[] {
+  const apple = isAppleSilicon(hardware)
+  return (Object.keys(ENGINE_SPEED_META) as InferenceEngineId[]).filter((id) => {
+    const meta = ENGINE_SPEED_META[id]
+    if (meta.appleSiliconOnly && !apple) return false
+    if (format !== 'any' && !meta.formats.includes(format)) return false
+    return true
+  })
+}
+
 export interface BandwidthEstimate {
   /** GB/s of the memory the model would be read from. */
   gbps: number
@@ -43,8 +93,10 @@ export interface MeasuredBandwidth {
 export interface FitResult {
   fit: DeviceFit
   memoryTier: FitTier
-  /** Predicted decode speed, already calibrated. */
+  /** Predicted decode speed for the active engine, already calibrated. */
   tokensPerSecond: number | null
+  /** Predicted decode speed across every inference engine supported on this machine. */
+  engineSpeeds: EngineSpeedEstimate[]
 }
 
 /** Fraction of *spec* bandwidth llama.cpp-class engines reach while decoding. */
@@ -198,6 +250,40 @@ export function classifyFit(
   return 'smooth'
 }
 
+export function estimateEngineSpeeds(
+  modelBytes: number,
+  hardware: HardwareData,
+  opts: {
+    cpuBenchmarkGbps?: number | null
+    gpuBenchmarkGbps?: number | null
+    calibration?: number
+    engineCalibrations?: EngineCalibrationMap
+    format?: ModelWeightFormat
+  } = {}
+): EngineSpeedEstimate[] {
+  const bw = estimateBandwidth(hardware, modelBytes, {
+    cpuGbps: opts.cpuBenchmarkGbps,
+    gpuGbps: opts.gpuBenchmarkGbps,
+  })
+  const baseTps = predictTokensPerSecond(modelBytes, bw, 1)
+  const fallbackCal = opts.calibration ?? 1
+
+  return supportedEnginesForHardware(hardware, opts.format ?? 'any').map((engine) => {
+    const meta = ENGINE_SPEED_META[engine]
+    const cal = opts.engineCalibrations?.[engine]
+    const calibrated = Boolean(cal && cal.samples > 0 && cal.factor > 0)
+    const tps = calibrated
+      ? baseTps * cal!.factor
+      : baseTps * meta.defaultMultiplier * fallbackCal
+    return {
+      engine,
+      label: meta.label,
+      tokensPerSecond: Math.round(tps * 10) / 10,
+      calibrated,
+    }
+  })
+}
+
 export function assessModel(
   modelBytes: number | null,
   hardware: HardwareData,
@@ -206,6 +292,9 @@ export function assessModel(
     cpuBenchmarkGbps?: number | null
     gpuBenchmarkGbps?: number | null
     calibration?: number
+    engine?: InferenceEngineId
+    engineCalibrations?: EngineCalibrationMap
+    format?: ModelWeightFormat
   } = {}
 ): FitResult {
   const memoryTier = estimateModelFit(
@@ -214,17 +303,18 @@ export function assessModel(
     hardware
   )
   if (memoryTier === 'unknown' || !modelBytes) {
-    return { fit: 'unknown', memoryTier, tokensPerSecond: null }
+    return { fit: 'unknown', memoryTier, tokensPerSecond: null, engineSpeeds: [] }
   }
-  const bw = estimateBandwidth(hardware, modelBytes, {
-    cpuGbps: opts.cpuBenchmarkGbps,
-    gpuGbps: opts.gpuBenchmarkGbps,
-  })
-  const tps = predictTokensPerSecond(modelBytes, bw, opts.calibration ?? 1)
+  const engineSpeeds = estimateEngineSpeeds(modelBytes, hardware, opts)
+  const targetEngine = opts.engine ?? 'llamacpp'
+  const matched =
+    engineSpeeds.find((e) => e.engine === targetEngine) ?? engineSpeeds[0]
+  const tps = matched ? matched.tokensPerSecond : 0
   return {
     fit: classifyFit(memoryTier, tps),
     memoryTier,
-    tokensPerSecond: Math.round(tps * 10) / 10,
+    tokensPerSecond: tps,
+    engineSpeeds,
   }
 }
 

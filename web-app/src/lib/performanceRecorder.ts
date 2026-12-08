@@ -2,13 +2,20 @@ import { usePerformanceLog } from '@/hooks/usePerformanceLog'
 import { useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useHardware } from '@/hooks/useHardware'
 import { runtimeModelBytes } from '@/hooks/useLocalRuntimes'
+import type { InferenceEngineId } from '@/lib/deviceProfile'
 import type { StepMetadata } from '@/lib/stepMetadata'
 
 /** Replies shorter than this are dominated by warm-up, not decode speed. */
 const MIN_TOKENS_FOR_SAMPLE = 24
 
-/** Engines built on llama.cpp share the bandwidth model used for calibration. */
-const CALIBRATING_PROVIDERS = new Set(['llamacpp', 'ollama'])
+/** Local inference engines whose real chat speed calibrates per-engine estimates. */
+const CALIBRATING_PROVIDERS = new Set<InferenceEngineId>([
+  'llamacpp',
+  'mlx',
+  'splash',
+  'ollama',
+  'lmstudio',
+])
 
 /**
  * Logs a finished reply's speed and, for local llama.cpp-based engines,
@@ -35,17 +42,23 @@ export function recordGeneration(
     durationMs: speed.durationMs,
   })
 
-  if (!CALIBRATING_PROVIDERS.has(provider)) return
+  if (!CALIBRATING_PROVIDERS.has(provider as InferenceEngineId)) return
+  const engine = provider as InferenceEngineId
   const bytesPromise: Promise<number | null> =
-    provider === 'llamacpp'
+    engine === 'llamacpp' || engine === 'mlx'
       ? (resolveLocalModelBytes?.(modelId) ?? Promise.resolve(null))
-      : Promise.resolve(runtimeModelBytes(provider, modelId))
+      : Promise.resolve(runtimeModelBytes(engine, modelId))
   void bytesPromise
     .then((bytes) => {
       if (!bytes) return
       useDeviceProfile
         .getState()
-        .recordObservation(useHardware.getState().hardwareData, bytes, speed.tokenSpeed)
+        .recordObservation(
+          useHardware.getState().hardwareData,
+          bytes,
+          speed.tokenSpeed,
+          engine
+        )
     })
     .catch(() => {})
 }

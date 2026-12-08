@@ -120,9 +120,9 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
         }
         LocalTool::Splash => {
             if cfg!(target_os = "macos") {
+                out.push(home.join(".local").join("bin").join("splash"));
                 out.push(PathBuf::from("/opt/homebrew/bin/splash"));
                 out.push(PathBuf::from("/usr/local/bin/splash"));
-                out.push(home.join(".local").join("bin").join("splash"));
                 out.push(PathBuf::from("/Applications/Splash.app/Contents/Resources/splash"));
                 out.push(PathBuf::from("/Applications/Splash.app/Contents/MacOS/Splash"));
                 out.push(home.join("Applications/Splash.app/Contents/Resources/splash"));

@@ -4,6 +4,7 @@ import { events, AppEvent } from '@janhq/core'
 import type { UpdateInfo } from '@/services/updater/types'
 import { getServiceHub } from '@/hooks/useServiceHub'
 import { relaunchAfterSave } from '@/lib/coworkSync'
+import { toast } from 'sonner'
 
 export interface UpdateState {
   isUpdateAvailable: boolean
@@ -231,9 +232,11 @@ export const useAppUpdater = () => {
       }))
 
       // Emit app update download error event
+      const message = error instanceof Error ? error.message : 'Unknown error'
       events.emit(AppEvent.onAppUpdateDownloadError, {
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message,
       })
+      toast.error('Update failed', { description: message })
     }
   }, [updateState.updateInfo])
 

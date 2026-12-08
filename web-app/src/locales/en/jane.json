@@ -9,6 +9,8 @@
     "tooltipOk": "Runs, but tight on memory or a bit slow (around {{tps}} tokens/s). Close other apps for best results.",
     "tooltipHeavy": "Likely too big or too slow for this device (around {{tps}} tokens/s). Pick a smaller model or quantization.",
     "estimated": "Estimated from your hardware and learned from your real chats.",
+    "byEngine": "Estimated by engine",
+    "measured": "measured",
     "filterLabel": "Device fit",
     "filterAll": "All models",
     "filterSmooth": "Runs smoothly",
