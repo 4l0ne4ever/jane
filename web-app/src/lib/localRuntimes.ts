@@ -8,6 +8,7 @@
  *   LM Studio  GET /api/v1/models, POST /api/v1/models/download,
  *              GET /api/v1/models/download/status/:job_id
  */
+import { invoke } from '@tauri-apps/api/core'
 import { fetch as fetchTauri } from '@tauri-apps/plugin-http'
 import { archFromHeader, type GgufArch } from '@/lib/ggufMetadata'
 
