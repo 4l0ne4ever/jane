@@ -17,7 +17,7 @@
   "failedToRelocateDataFolder": "Không thể di chuyển thư mục dữ liệu",
   "failedToRelocateDataFolderDesc": "Không thể di chuyển thư mục dữ liệu. Vui lòng thử lại.",
   "factoryResetTitle": "Đặt lại về Cài đặt Gốc",
-  "factoryResetDesc": "Điều này sẽ đặt lại tất cả cài đặt ứng dụng về mặc định. Không thể hoàn tác. Chúng tôi chỉ khuyến nghị điều này nếu ứng dụng bị hỏng.",
+  "factoryResetDesc": "Xoá bộ nhớ đệm và tiện ích mở rộng. Bỏ chọn cả hai mục Giữ lại bên dưới để xoá toàn bộ cài đặt, hội thoại và model. Không thể hoàn tác.",
   "cancel": "Hủy",
   "reset": "Đặt lại",
   "resources": "Tài nguyên",
@@ -307,7 +307,7 @@
     "openLogs": "Mở Nhật ký",
     "revealLogs": "Hiển thị Nhật ký",
     "factoryResetTitle": "Đặt lại về Cài đặt Gốc",
-    "factoryResetDesc": "Điều này sẽ đặt lại tất cả cài đặt ứng dụng về mặc định. Không thể hoàn tác. Chúng tôi chỉ khuyến nghị điều này nếu ứng dụng bị hỏng.",
+    "factoryResetDesc": "Xoá bộ nhớ đệm và tiện ích mở rộng. Bỏ chọn cả hai mục Giữ lại bên dưới để xoá toàn bộ cài đặt, hội thoại và model. Không thể hoàn tác.",
     "keepAppData": "Keep application data",
     "keepAppDataDesc": "Your chat history and conversations will be preserved.",
     "keepModelsAndConfigs": "Keep all models and configurations",
@@ -343,7 +343,7 @@
     "clearWebData": "Xoá dữ liệu giao diện đã lưu",
     "clearWebDataDesc": "Xoá bộ nhớ cục bộ và tuỳ chọn giao diện mà cửa sổ app lưu. Giao diện trở về mặc định.",
     "janCli": "Jan CLI",
-    "janCliDesc": "Chạy agent của Jan từ terminal. Làm theo hướng dẫn để cài và bắt đầu.",
+    "janCliDesc": "Chạy agent của Jane từ terminal. Làm theo hướng dẫn để cài và bắt đầu.",
     "janCliSetupGuide": "Hướng dẫn cài"
   },
   "extensions": {

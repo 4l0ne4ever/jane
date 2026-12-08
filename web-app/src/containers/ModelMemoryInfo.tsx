@@ -151,7 +151,11 @@ export function ModelMemoryInfo({
                     ? Math.max(...arch.headCountKv)
                     : '?'
                   : (arch.headCountKv ?? '?'),
-                headDim: arch.keyLength ?? '?',
+                headDim:
+                  arch.keyLength ??
+                  (arch.embeddingLength && arch.headCount
+                    ? Math.round(arch.embeddingLength / arch.headCount)
+                    : '?'),
               })
             : t('jane:memory.methodHeuristic')}
       </p>

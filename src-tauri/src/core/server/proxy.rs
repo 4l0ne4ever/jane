@@ -560,6 +560,35 @@ pub(crate) fn transform_openai_response_to_anthropic(
     })
 }
 
+static LIVE_API_KEY: std::sync::OnceLock<std::sync::RwLock<Option<String>>> =
+    std::sync::OnceLock::new();
+
+pub fn set_live_api_key(api_key: String) {
+    let lock = LIVE_API_KEY.get_or_init(|| std::sync::RwLock::new(None));
+    if let Ok(mut guard) = lock.write() {
+        *guard = Some(api_key);
+    }
+}
+
+pub fn clear_live_api_key() {
+    if let Some(lock) = LIVE_API_KEY.get() {
+        if let Ok(mut guard) = lock.write() {
+            *guard = None;
+        }
+    }
+}
+
+fn effective_api_key(fallback: &str) -> String {
+    if let Some(lock) = LIVE_API_KEY.get() {
+        if let Ok(guard) = lock.read() {
+            if let Some(ref live) = *guard {
+                return live.clone();
+            }
+        }
+    }
+    fallback.to_string()
+}
+
 /// Configuration for the proxy server
 #[derive(Clone)]
 pub struct ProxyConfig {
@@ -927,10 +956,11 @@ async fn proxy_request(
         log::debug!("Bypassing host validation for whitelisted path: {path}");
     }
 
-    if !is_whitelisted_path && !config.proxy_api_key.is_empty() {
+    let active_api_key = effective_api_key(&config.proxy_api_key);
+    if !is_whitelisted_path && !active_api_key.is_empty() {
         let matches_key = |candidate: &str| -> bool {
             let a = candidate.as_bytes();
-            let b = config.proxy_api_key.as_bytes();
+            let b = active_api_key.as_bytes();
             if a.len() != b.len() {
                 return false;
             }
@@ -1246,16 +1276,23 @@ async fn proxy_request(
             let json_body: serde_json::Value = match serde_json::from_slice(&body_bytes) {
                 Ok(v) => v,
                 Err(e) => {
-                    let mut error_response = Response::builder().status(StatusCode::BAD_REQUEST);
+                    let mut error_response = Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .header(hyper::header::CONTENT_TYPE, "application/json");
                     error_response = add_cors_headers_with_host_and_origin(
                         error_response,
                         &host_header,
                         &origin_header,
                         &config.trusted_hosts,
                     );
-                    return Ok(error_response
-                        .body(full(format!("Invalid JSON body: {e}")))
-                        .unwrap());
+                    let body = serde_json::json!({
+                        "error": {
+                            "message": format!("Invalid JSON body: {e}"),
+                            "type": "invalid_request_error",
+                        }
+                    })
+                    .to_string();
+                    return Ok(error_response.body(full(body)).unwrap());
                 }
             };
 
@@ -2575,6 +2612,8 @@ async fn start_server_internal(
         )
         .into());
     }
+
+    set_live_api_key(proxy_api_key.clone());
 
     let config = ProxyConfig {
         prefix,

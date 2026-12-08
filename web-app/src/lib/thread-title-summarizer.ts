@@ -43,8 +43,14 @@ export function cleanTitle(raw: string): string | null {
   // Remove surrounding quotes
   text = text.replace(/^["']+|["']+$/g, '').trim()
 
-  // Keep only letters, numbers, and spaces (unicode-aware)
-  text = text.replace(/[^\p{L}\p{N}\s]/gu, '').trim()
+  // Preserve letters, numbers, spaces, and technical punctuation (. - + /).
+  // Replace other separators (like _ , : ;) with spaces instead of gluing words together.
+  text = text
+    .replace(/\.{2,}/g, ' ')
+    .replace(/[^\p{L}\p{N}\s.+\-/]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.+\-/]+|[.+\-/]+$/g, '')
+    .trim()
 
   // Enforce word limit
   const words = text.split(/\s+/).slice(0, MAX_TITLE_WORDS)

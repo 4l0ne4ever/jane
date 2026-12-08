@@ -99,10 +99,14 @@ export interface FitResult {
   engineSpeeds: EngineSpeedEstimate[]
 }
 
-/** Fraction of *spec* bandwidth llama.cpp-class engines reach while decoding. */
+/** Fraction of *spec* bandwidth llama.cpp-class engines reach while decoding on GPU/unified memory. */
 const SPEC_EFFICIENCY = 0.6
-/** Measured copy bandwidth is already an achieved figure, so less is lost. */
+/** Measured GPU copy bandwidth is already an achieved figure, so less is lost. */
 const MEASURED_EFFICIENCY = 0.85
+/** CPU decode is partly compute/cache bound, sustaining a smaller share of RAM copy bandwidth. */
+const CPU_EFFICIENCY = 0.45
+/** Per-token fixed CPU overhead (attention, sampling, thread sync) so tiny CPU models don't explode to 200+ tok/s. */
+const CPU_TOKEN_OVERHEAD_SEC = 0.008
 
 /** tok/s below this feels broken in chat; above SMOOTH it reads like typing. */
 export const HEAVY_TPS = 4
@@ -198,7 +202,7 @@ export function estimateBandwidth(
   const cpu = {
     gbps: cpuGbps ?? CPU_DEFAULT_GBPS,
     source: (cpuGbps ? 'cpu-benchmark' : 'cpu-default') as BandwidthEstimate['source'],
-    efficiency: cpuGbps ? MEASURED_EFFICIENCY : SPEC_EFFICIENCY,
+    efficiency: CPU_EFFICIENCY,
   }
 
   if (isAppleSilicon(hardware)) {
@@ -231,11 +235,17 @@ export function estimateBandwidth(
 
 export function predictTokensPerSecond(
   modelBytes: number,
-  bandwidth: Pick<BandwidthEstimate, 'gbps' | 'efficiency'>,
+  bandwidth: Pick<BandwidthEstimate, 'gbps' | 'efficiency'> & {
+    source?: BandwidthEstimate['source']
+  },
   calibration = 1
 ): number {
   if (!(modelBytes > 0) || !(bandwidth.gbps > 0)) return 0
-  return ((bandwidth.gbps * 1e9 * bandwidth.efficiency) / modelBytes) * calibration
+  const memSecondsPerToken = modelBytes / (bandwidth.gbps * 1e9 * bandwidth.efficiency)
+  const isCpu =
+    bandwidth.source === 'cpu-benchmark' || bandwidth.source === 'cpu-default'
+  const overhead = isCpu ? CPU_TOKEN_OVERHEAD_SEC : 0
+  return (1 / (memSecondsPerToken + overhead)) * calibration
 }
 
 export function classifyFit(
@@ -336,8 +346,8 @@ export function benchmarkMemoryBandwidth(): number {
   if (!Number.isFinite(seconds) || seconds <= 0) return 40
   // A copy reads and writes every byte.
   const singleCore = (rounds * len * 8 * 2) / seconds / 1e9
-  const MULTI_CORE_FACTOR = 2.5
-  return Math.round(Math.min(150, Math.max(8, singleCore * MULTI_CORE_FACTOR)))
+  const MULTI_CORE_FACTOR = 1.4
+  return Math.round(Math.min(65, Math.max(8, singleCore * MULTI_CORE_FACTOR)))
 }
 
 /**

@@ -130,6 +130,14 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
             }
         }
         LocalTool::Hf => {
+            if let Some(xdg_bin) = std::env::var_os("XDG_BIN_HOME").filter(|v| !v.is_empty()) {
+                out.push(PathBuf::from(xdg_bin).join(&exe));
+            }
+            if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+                if let Some(parent) = PathBuf::from(xdg_data).parent() {
+                    out.push(parent.join("bin").join(&exe));
+                }
+            }
             out.push(home.join(".local").join("bin").join(&exe));
             if cfg!(windows) {
                 out.push(home.join(".hf-cli").join("venv").join("Scripts").join(&exe));
@@ -157,14 +165,28 @@ pub(crate) fn locate(tool: LocalTool, home: &Path) -> Option<PathBuf> {
         .or_else(|| search_path(&with_exe(tool.exe_name())))
 }
 
-/// First `x.y` or `x.y.z` in a tool's version output.
+/// First `x.y` or `x.y.z` in a tool's version output, preferring explicit
+/// `version X.Y.Z` labels and ignoring numbers embedded inside identifiers
+/// like `python3.10`.
 pub(crate) fn parse_version(output: &str) -> Option<String> {
-    static VERSION_RE: OnceLock<regex::Regex> = OnceLock::new();
-    let re = VERSION_RE.get_or_init(|| {
-        regex::Regex::new(r"\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?")
-            .expect("valid version regex")
+    static LABELED_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static BARE_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let labeled = LABELED_RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)\bversion(?:\s+is)?[:=\s]+v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?)")
+            .expect("valid labeled version regex")
     });
-    re.find(output).map(|m| m.as_str().to_string())
+    if let Some(caps) = labeled.captures(output) {
+        if let Some(m) = caps.get(1) {
+            return Some(m.as_str().to_string());
+        }
+    }
+    let bare = BARE_RE.get_or_init(|| {
+        regex::Regex::new(r"(?:^|[\sv:=])(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?)")
+            .expect("valid bare version regex")
+    });
+    bare.captures(output)
+        .and_then(|caps| caps.get(1))
+        .map(|m| m.as_str().to_string())
 }
 
 pub(crate) fn can_install(tool: LocalTool) -> bool {

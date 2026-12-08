@@ -113,11 +113,13 @@ function normalizeCiteUrl(raw: string): string {
 // renders as circular favicon chips.
 function linkifyWebCitations(text: string): string {
   if (!text.includes('[[cite:')) return text
-  return text.replace(
-    WEB_CITE_MARKER,
-    (_m, url: string) =>
-      `[cite](#webcite-${encodeURIComponent(normalizeCiteUrl(url))})`
-  )
+  return text
+    .replace(/\[\[cite:\s*\]\]/g, '')
+    .replace(
+      WEB_CITE_MARKER,
+      (_m, url: string) =>
+        `[cite](#webcite-${encodeURIComponent(normalizeCiteUrl(url))})`
+    )
 }
 
 interface MarkdownProps {

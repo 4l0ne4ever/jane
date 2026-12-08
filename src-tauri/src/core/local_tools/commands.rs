@@ -112,8 +112,27 @@ fn installer_path(home: &Path) -> String {
         })
 }
 
+/// Removes AppImage mount-injected runtime variables when running inside an
+/// AppImage so child Python/CLI tools (e.g. `uv`, `hf`, `ollama`) do not
+/// load libraries or stdlib from `/tmp/.mount_Jane_*`.
+fn strip_appimage_env(cmd: &mut Command) {
+    if std::env::var_os("APPIMAGE").is_some() {
+        for var in [
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "LD_LIBRARY_PATH",
+            "APPDIR",
+            "APPIMAGE",
+            "OWD",
+        ] {
+            cmd.env_remove(var);
+        }
+    }
+}
+
 async fn tool_version(tool: LocalTool, path: &Path) -> Option<String> {
     let mut cmd = Command::new(path);
+    strip_appimage_env(&mut cmd);
     cmd.args(tool.version_args())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -125,12 +144,15 @@ async fn tool_version(tool: LocalTool, path: &Path) -> Option<String> {
         .await
         .ok()?
         .ok()?;
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    parse_version(&text)
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if let Some(v) = parse_version(&stdout) {
+        return Some(v);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    parse_version(&stderr)
 }
 
 async fn probe_tool(tool: LocalTool, home: &Path) -> LocalToolStatus {
@@ -166,7 +188,9 @@ fn install_command(tool: LocalTool, home: &Path) -> Result<Command, String> {
         LocalTool::Hf => {
             let uv = bundled_uv().ok_or("Jane's bundled uv was not found")?;
             let mut cmd = Command::new(uv);
-            cmd.args(["tool", "install", "--force", "huggingface_hub"]);
+            strip_appimage_env(&mut cmd);
+            cmd.env("UV_TOOL_BIN_DIR", home.join(".local").join("bin"))
+                .args(["tool", "install", "--force", "huggingface_hub"]);
             Ok(cmd)
         }
         _ if cfg!(windows) => {
@@ -396,6 +420,7 @@ pub async fn install_local_tool<R: Runtime>(
 async fn run_install<R: Runtime>(app: &AppHandle<R>, tool: LocalTool) -> Result<(), String> {
     let home = home()?;
     let mut cmd = install_command(tool, &home)?;
+    strip_appimage_env(&mut cmd);
     cmd.env("PATH", installer_path(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -492,6 +517,7 @@ pub async fn start_local_tool<R: Runtime>(
             cmd
         }
     };
+    strip_appimage_env(&mut cmd);
     cmd.env("PATH", installer_path(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -544,6 +570,7 @@ pub async fn serve_splash_model<R: Runtime>(
     if let Some(p) = port {
         cmd.arg("--port").arg(p.to_string());
     }
+    strip_appimage_env(&mut cmd);
     cmd.env("PATH", installer_path(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -586,6 +613,7 @@ pub async fn stop_local_tool<R: Runtime>(
             let path = locate(LocalTool::Lmstudio, &home)
                 .ok_or("LM Studio CLI is not installed")?;
             let mut cmd = Command::new(&path);
+            strip_appimage_env(&mut cmd);
             cmd.args(["server", "stop"])
                 .env("PATH", installer_path(&home))
                 .stdin(Stdio::null())
@@ -697,6 +725,7 @@ pub async fn unload_lmstudio_model<R: Runtime>(
     let home = home()?;
     let path = locate(LocalTool::Lmstudio, &home).ok_or("LM Studio CLI is not installed")?;
     let mut cmd = Command::new(&path);
+    strip_appimage_env(&mut cmd);
     cmd.args(["unload", model_key.as_str()])
         .env("PATH", installer_path(&home))
         .stdin(Stdio::null())
@@ -908,6 +937,21 @@ mod tests {
         assert_eq!(lmstudio_models_root(dir.path()), lm_home.join("models"));
         std::fs::write(lm_home.join("settings.json"), r#"{"downloadsFolder": "/"}"#).unwrap();
         assert_eq!(lmstudio_models_root(dir.path()), lm_home.join("models"));
+    }
+
+    #[test]
+    fn parse_version_ignores_python_path_in_crash_output() {
+        let crash = "Python path configuration:\n  PYTHONHOME = '/tmp/.mount_Jane_abc/usr'\n  sys.path = ['/tmp/.mount_Jane_abc/usr/lib/python3.10']\nFatal Python error";
+        assert_eq!(parse_version(crash), None);
+        assert_eq!(parse_version("hf version 2.6.0"), Some("2.6.0".into()));
+        assert_eq!(
+            parse_version("ollama version is 0.5.4"),
+            Some("0.5.4".into())
+        );
+        assert_eq!(
+            parse_version("splash 1.7.7-logprobs.1"),
+            Some("1.7.7-logprobs.1".into())
+        );
     }
 
     #[test]

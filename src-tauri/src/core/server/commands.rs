@@ -95,6 +95,7 @@ pub async fn stop_server<R: Runtime>(
     proxy::stop_server(server_handle)
         .await
         .map_err(|e| e.to_string())?;
+    proxy::clear_live_api_key();
 
     #[cfg(feature = "extensions")]
     tauri_plugin_extensions::set_local_api_port(&app_handle, None);
@@ -121,6 +122,13 @@ pub async fn get_server_status(state: State<'_, AppState>) -> Result<bool, Strin
     let server_handle = state.server_handle.clone();
 
     Ok(proxy::is_server_running(server_handle).await)
+}
+
+/// Updates the API key enforced by the running Local API Server immediately
+/// without requiring a server restart.
+#[tauri::command]
+pub fn update_server_api_key(api_key: String) {
+    proxy::set_live_api_key(api_key.trim().to_string());
 }
 
 /// Returns this machine's primary non-loopback IPv4 LAN address (e.g.

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { localStorageKey } from '@/constants/localStorage'
 import { backendStorage } from '@/lib/backendStorage'
+import { invoke } from '@tauri-apps/api/core'
 
 type LocalApiServerState = {
   // Run local API server once app opens
@@ -87,7 +88,12 @@ export const useLocalApiServer = create<LocalApiServerState>()(
       setEnableServerToolExecution: (value) =>
         set({ enableServerToolExecution: value }),
       apiKey: '',
-      setApiKey: (value) => set({ apiKey: value }),
+      setApiKey: (value) => {
+        set({ apiKey: value })
+        if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+          void invoke('update_server_api_key', { apiKey: value }).catch(() => {})
+        }
+      },
     }),
     {
       name: localStorageKey.settingLocalApiServer,

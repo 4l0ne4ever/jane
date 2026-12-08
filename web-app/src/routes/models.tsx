@@ -19,7 +19,10 @@ import {
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { useLocalTools } from '@/hooks/useLocalTools'
+import { useHardware } from '@/hooks/useHardware'
 import { useLiveResources } from '@/hooks/useLiveResources'
+import { isAppleSilicon } from '@/lib/modelCompatibility'
 import {
   MODEL_ENGINES,
   deleteInstalledModel,
@@ -40,6 +43,13 @@ function InstalledModelsPage() {
   const { t } = useTranslation()
   const refreshRuntimes = useLocalRuntimes((s) => s.refresh)
   const runtimes = useLocalRuntimes((s) => s.runtimes)
+  const tools = useLocalTools((s) => s.tools)
+  const hardware = useHardware((s) => s.hardwareData)
+  const appleSilicon = isAppleSilicon(hardware)
+  const visibleEngines = useMemo(
+    () => MODEL_ENGINES.filter((e) => e !== 'mlx' || appleSilicon),
+    [appleSilicon]
+  )
   // Re-list built-in engines whenever their provider lists change (download, delete).
   const providers = useModelProvider((s) => s.providers)
   const live = useLiveResources()
@@ -191,18 +201,29 @@ function InstalledModelsPage() {
                 label={t('jane:models.all')}
                 count={all.length}
               />
-              {MODEL_ENGINES.map((e) => (
-                <EngineChip
-                  key={e}
-                  engine={e}
-                  selected={engine === e}
-                  onClick={() => setEngine(e)}
-                  label={getProviderTitle(e)}
-                  count={totals.by[e].count}
-                  size={totals.by[e].bytes}
-                  off={(e === 'ollama' || e === 'lmstudio') && !runtimes[e].running}
-                />
-              ))}
+              {visibleEngines.map((e) => {
+                const isExternal = e === 'ollama' || e === 'lmstudio'
+                const running = isExternal ? runtimes[e].running : true
+                const installed = isExternal ? (running || Boolean(tools[e]?.installed)) : true
+                return (
+                  <EngineChip
+                    key={e}
+                    engine={e}
+                    selected={engine === e}
+                    onClick={() => setEngine(e)}
+                    label={getProviderTitle(e)}
+                    count={totals.by[e].count}
+                    size={totals.by[e].bytes}
+                    offLabel={
+                      isExternal && !running
+                        ? installed
+                          ? t('jane:runtimes.stopped')
+                          : t('jane:runtimes.notInstalled')
+                        : undefined
+                    }
+                  />
+                )
+              })}
             </div>
           </section>
 
@@ -337,7 +358,7 @@ function EngineChip({
   label,
   count,
   size,
-  off,
+  offLabel,
 }: {
   engine?: ModelEngine
   selected: boolean
@@ -345,9 +366,8 @@ function EngineChip({
   label: string
   count: number
   size?: number
-  off?: boolean
+  offLabel?: string
 }) {
-  const { t } = useTranslation()
   return (
     <button
       type="button"
@@ -364,8 +384,8 @@ function EngineChip({
       {engine && <span className={cn('size-2 rounded-full', ENGINE_BAR[engine])} />}
       {label}
       <span className="font-mono tabular-nums opacity-70">
-        {off ? t('jane:runtimes.stopped') : count}
-        {!off && size ? ` · ${formatBytes(size)}` : ''}
+        {offLabel ?? count}
+        {!offLabel && size ? ` · ${formatBytes(size)}` : ''}
       </span>
     </button>
   )

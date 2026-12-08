@@ -308,6 +308,7 @@ export function DownloadManagement() {
                               <Button
                                 variant="secondary"
                                 size="icon-xs"
+                                aria-label="Resume download"
                                 onClick={() =>
                                   handleResumeDownload(download.id)
                                 }
@@ -322,6 +323,7 @@ export function DownloadManagement() {
                               <Button
                                 variant="secondary"
                                 size="icon-xs"
+                                aria-label="Pause download"
                                 onClick={() => handlePauseDownload(download.id)}
                               >
                                 <IconPlayerPause
@@ -334,6 +336,7 @@ export function DownloadManagement() {
                           <Button
                             variant="secondary"
                             size="icon-xs"
+                            aria-label="Cancel download"
                             onClick={() =>
                               handleCancelDownload(download.id, download.name)
                             }

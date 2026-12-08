@@ -37,6 +37,11 @@
         "files": {}
       },
       "deb": {
+        "depends": [
+          "libayatana-appindicator3-1 | libappindicator3-1",
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0"
+        ],
         "files": {
           "usr/bin/bun": "resources/bin/bun"
         }

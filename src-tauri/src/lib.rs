@@ -82,6 +82,7 @@ macro_rules! invoke_commands_with_extras {
         core::server::commands::start_server,
         core::server::commands::stop_server,
         core::server::commands::get_server_status,
+        core::server::commands::update_server_api_key,
         core::server::commands::get_lan_ip,
         core::server::commands::set_server_run_in_background,
         core::system::commands::set_close_to_tray,

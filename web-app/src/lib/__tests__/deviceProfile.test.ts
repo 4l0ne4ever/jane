@@ -54,7 +54,7 @@ describe('estimateBandwidth', () => {
   it('blends GPU and RAM bandwidth when the model spills out of VRAM', () => {
     const b = estimateBandwidth(hw({ gpus: [gpu('RTX 3060', 8)] }), 16 * GB, { cpuGbps: 40 })
     // Effective (already includes efficiency): between pure-RAM and pure-GPU speed.
-    expect(b.gbps * b.efficiency).toBeGreaterThan(40 * 0.85)
+    expect(b.gbps * b.efficiency).toBeGreaterThan(40 * 0.45)
     expect(b.gbps * b.efficiency).toBeLessThan(360 * 0.6)
   })
 
@@ -92,6 +92,13 @@ describe('predictTokensPerSecond', () => {
   it('returns 0 for missing inputs', () => {
     expect(predictTokensPerSecond(0, { gbps: 100, efficiency: 0.6 })).toBe(0)
     expect(predictTokensPerSecond(GB, { gbps: 0, efficiency: 0.6 })).toBe(0)
+  })
+
+  it('keeps small CPU-only model estimates realistic instead of 200+ tok/s', () => {
+    const cpuHw = hw({ total_memory: 16 * 1024 })
+    const res = assessModel(0.61 * GB, cpuHw, { cpuBenchmarkGbps: 40 })
+    expect(res.tokensPerSecond!).toBeGreaterThan(15)
+    expect(res.tokensPerSecond!).toBeLessThan(40)
   })
 })
 

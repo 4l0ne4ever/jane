@@ -73,7 +73,17 @@ describe('cleanTitle', () => {
     expect(cleanTitle('Title! With@ Special# Chars$')).toBe(
       'Title With Special Chars'
     )
-    expect(cleanTitle('Version 2.0 Release')).toBe('Version 20 Release')
+    expect(cleanTitle('Version 2.0 Release')).toBe('Version 2.0 Release')
+    expect(cleanTitle('secret_access_code_manager')).toBe(
+      'secret access code manager'
+    )
+    expect(cleanTitle('List 1,2,...,300')).toBe('List 1 2 300')
+    expect(cleanTitle('Node.js vs C++ comparison')).toBe(
+      'Node.js vs C++ comparison'
+    )
+    expect(cleanTitle('Setup v0.9.3 on Linux/Ubuntu')).toBe(
+      'Setup v0.9.3 on Linux/Ubuntu'
+    )
   })
 
   it('returns null for empty or very short text', () => {
