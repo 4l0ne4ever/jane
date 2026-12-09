@@ -1,6 +1,6 @@
 [package]
 name = "jan-cli"
-version = "0.9.4"
+version = "0.9.5"
 description = "Headless CLI for Jane: chat with AI models in an interactive agent console."
 authors = ["Jane Contributors"]
 license = "Apache-2.0"
