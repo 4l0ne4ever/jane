@@ -1,0 +1,62 @@
+name: CI (macOS)
+
+# macOS runs in its own workflow so it never holds up CI: hosted macOS runners
+# can queue for a long time (a run sat ~20 minutes and was cancelled), and as a
+# job inside ci.yml it kept the whole run pending or red. Nothing waits on this
+# result; it reports the macOS-only paths (sandbox-exec shell, the model scan's
+# protected folders, Metal hardware detection) on its own.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos-tests:
+    name: Rust Tests (macos-15)
+    runs-on: macos-15
+    # Running time only; time spent queued for a runner does not count.
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-node@v6.3.0
+        with:
+          node-version: 20
+      # Plugin-install tests commit inside fixture repositories.
+      - name: Configure a git identity for test fixtures
+        run: |
+          git config --global user.email "ci@users.noreply.github.com"
+          git config --global user.name "Jane CI"
+      - uses: actions/cache@v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target
+          key: rust-macos-tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock') }}
+          restore-keys: rust-macos-tests-${{ runner.os }}-
+      - name: Test tauri-plugin-hardware
+        run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-hardware/Cargo.toml
+      - name: Test tauri-plugin-vector-db
+        run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-vector-db/Cargo.toml
+      # build.rs checks that the bundled binaries, icons and web-app/dist exist;
+      # none are built here, so stand-ins are created.
+      - name: Create Tauri resource stubs
+        run: node scripts/stub-tauri-resources.mjs
+      # One thread: some tests set process-wide state (env vars, global config).
+      - name: Test the app crate
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
