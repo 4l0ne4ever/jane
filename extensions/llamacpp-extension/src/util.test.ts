@@ -10,6 +10,7 @@ import {
   getProxyConfig,
   truncateToTokenBudget,
   fileName,
+  splitGgufSiblings,
 } from './util'
 import { getBackendSetting } from './backend-settings'
 
@@ -787,5 +788,18 @@ describe('fileName', () => {
 
   it('returns a bare name unchanged', () => {
     expect(fileName('qwen.yml')).toBe('qwen.yml')
+  })
+})
+
+describe('splitGgufSiblings', () => {
+  it('lists the later parts of a split model from its first part', () => {
+    expect(splitGgufSiblings('/m/Big-Q4-00001-of-00003.gguf')).toEqual([
+      '/m/Big-Q4-00002-of-00003.gguf',
+      '/m/Big-Q4-00003-of-00003.gguf',
+    ])
+  })
+  it('ignores whole files and later parts', () => {
+    expect(splitGgufSiblings('/m/Small.gguf')).toEqual([])
+    expect(splitGgufSiblings('/m/Big-00002-of-00003.gguf')).toEqual([])
   })
 })

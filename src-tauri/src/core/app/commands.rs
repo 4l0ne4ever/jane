@@ -279,8 +279,11 @@ pub fn get_jan_data_folder_path<R: Runtime>(app_handle: tauri::AppHandle<R>) -> 
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos())
                     .unwrap_or(0);
-                let path = std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("."))
+                // Under the temp dir, not the working directory: these are
+                // never cleaned up, and in the crate root they piled up as
+                // untracked folders after every `cargo test`.
+                let path = std::env::temp_dir()
+                    .join("jane-test-data")
                     .join(format!("test-data-{unique_id:?}-{timestamp}"));
                 let _ = fs::create_dir_all(&path);
                 *dir = Some(path);

@@ -33,8 +33,13 @@ vi.mock('@/hooks/useModelProvider', () => ({
 
 // Stub heavy children: RenderMarkdown
 vi.mock('../RenderMarkdown', () => ({
-  RenderMarkdown: ({ content }: any) => (
-    <div data-testid="render-markdown">{content}</div>
+  RenderMarkdown: ({ content, citableUrls }: any) => (
+    <div
+      data-testid="render-markdown"
+      data-sources={citableUrls ? [...citableUrls.values()].join(' ') : ''}
+    >
+      {content}
+    </div>
   ),
 }))
 
@@ -498,6 +503,61 @@ describe('MessageItem', () => {
     expect(screen.getByTestId('cot')).toBeInTheDocument()
     // Reasoning renders as plain text (not markdown) for performance.
     expect(screen.getByText('thinking...')).toBeInTheDocument()
+  })
+
+  it('gives the markdown the web sources its tools returned, fetched pages included', () => {
+    render(
+      <MessageItem
+        message={
+          makeMsg({
+            parts: [
+              {
+                type: 'tool-web_search',
+                state: 'output-available',
+                input: { query: 'rust' },
+                output: {
+                  kind: 'web',
+                  query: 'rust',
+                  results: [{ url: 'https://blog.rust-lang.org/a/', title: 'A' }],
+                },
+              },
+              {
+                type: 'tool-web_fetch',
+                state: 'output-available',
+                input: { url: 'https://doc.rust-lang.org/stable/releases.html' },
+                output: 'Title: Notes\nURL: https://doc.rust-lang.org/releases.html\n\nbody',
+              },
+              // Neither a document's chunks nor a fetch that never finished is a
+              // web source.
+              {
+                type: 'tool-retrieve',
+                state: 'output-available',
+                input: {},
+                output: JSON.stringify({
+                  citations: [{ id: 'c1', text: 'x', file_id: 'f1' }],
+                }),
+              },
+              {
+                type: 'tool-web_fetch',
+                state: 'input-available',
+                input: { url: 'https://never.example/' },
+              },
+              { type: 'text', text: 'done' },
+            ],
+          }) as any
+        }
+        isFirstMessage
+        isLastMessage
+        status={'ready' as any}
+      />
+    )
+    expect(
+      screen.getByTestId('render-markdown').getAttribute('data-sources')?.split(' ').sort()
+    ).toEqual([
+      'https://blog.rust-lang.org/a/',
+      'https://doc.rust-lang.org/releases.html',
+      'https://doc.rust-lang.org/stable/releases.html',
+    ])
   })
 
   it('folds a tool part into the CoT working trace', () => {

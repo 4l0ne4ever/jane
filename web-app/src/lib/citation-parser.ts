@@ -108,3 +108,38 @@ export function parseCitationsFromToolOutput(
 
   return null
 }
+
+/**
+ * The form a cited URL is matched in: scheme-less (models write http for
+ * https and drop it entirely), host lowercased, no fragment, no trailing
+ * slash. Null for anything that is not an absolute http(s) address.
+ */
+export function citationUrlKey(raw: string): string | null {
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
+  try {
+    const u = new URL(withScheme)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    const path = u.pathname.replace(/\/+$/, '')
+    return `${u.host.toLowerCase()}${path}${u.search}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The web sources a message may cite, keyed by `citationUrlKey` and mapping to
+ * the source's own URL. Built from what its web tools actually returned, so an
+ * inline marker naming anything else (a model inventing a URL for an attached
+ * document, say) is not shown as a source.
+ */
+export function citableWebSources(
+  sources: Iterable<string | undefined>
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
+  for (const url of sources) {
+    if (!url) continue
+    const key = citationUrlKey(url)
+    if (key && !out.has(key)) out.set(key, url)
+  }
+  return out
+}

@@ -1227,8 +1227,35 @@ pub fn allow_found_model<R: Runtime>(
     if !found_by_last_scan(&refs) {
         return Err(format!("{path} was not found by the last model scan"));
     }
-    crate::core::filesystem::grants::record_picks(&app, &paths);
+    let grants: Vec<PathBuf> = paths.iter().flat_map(|p| grant_targets(p)).collect();
+    crate::core::filesystem::grants::record_picks(&app, &grants);
     Ok(())
+}
+
+/// What reading a found model needs granted. Grants compare symlink-resolved
+/// paths, and a Hugging Face cache snapshot is a folder of links into
+/// `../../blobs`: a grant on the folder alone would not cover the files the
+/// engine reads through it. So a folder also grants the target of each file
+/// directly in it (nothing deeper, nothing outside the model's own files).
+fn grant_targets(path: &Path) -> Vec<PathBuf> {
+    let mut out = vec![path.to_path_buf()];
+    // A split GGUF's later parts load through the first one.
+    out.extend(super::scan::split_siblings(path).into_iter().filter(|p| p.is_file()));
+    if path.is_dir() {
+        if let Ok(read) = std::fs::read_dir(path) {
+            for entry in read.flatten() {
+                let child = entry.path();
+                if child.is_file() {
+                    if let Ok(target) = child.canonicalize() {
+                        if !target.starts_with(path.canonicalize().unwrap_or_default()) {
+                            out.push(target);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Validates a model key coming from the frontend before passing it to `lms`.
@@ -1358,6 +1385,41 @@ mod tests {
         assert_eq!(
             lmstudio_start_args(Some(1234)),
             vec!["server", "start", "--port", "1234"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_model_folder_grants_its_files_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = dir.path().join("blobs");
+        let snap = dir.path().join("snapshots/rev");
+        std::fs::create_dir_all(&blobs).unwrap();
+        std::fs::create_dir_all(&snap).unwrap();
+        std::fs::write(blobs.join("aaa"), b"{}").unwrap();
+        std::fs::write(blobs.join("unrelated"), b"x").unwrap();
+        std::os::unix::fs::symlink(blobs.join("aaa"), snap.join("config.json")).unwrap();
+        std::fs::write(snap.join("local.txt"), b"x").unwrap();
+        std::fs::create_dir_all(snap.join("sub")).unwrap();
+
+        let got = grant_targets(&snap);
+        assert_eq!(got[0], snap);
+        let aaa = blobs.join("aaa").canonicalize().unwrap();
+        assert!(got.contains(&aaa), "{got:?}");
+        // Files already inside the folder are covered by its grant; nothing
+        // else in blobs is granted.
+        assert_eq!(got.len(), 2, "{got:?}");
+        // A file grants just itself.
+        let file = blobs.join("unrelated");
+        assert_eq!(grant_targets(&file), vec![file]);
+        // The first part of a split model grants the parts beside it.
+        for i in 1..=2 {
+            std::fs::write(dir.path().join(format!("M-0000{i}-of-00002.gguf")), b"x").unwrap();
+        }
+        let first = dir.path().join("M-00001-of-00002.gguf");
+        assert_eq!(
+            grant_targets(&first),
+            vec![first.clone(), dir.path().join("M-00002-of-00002.gguf")]
         );
     }
 

@@ -29,6 +29,7 @@ import { CitationLink } from '@/components/CitationLink'
 import { WebCitationChip } from '@/components/WebCitationChip'
 import { MarkdownTable } from '@/components/MarkdownTable'
 import { externalHref, openExternalUrl } from '@/lib/externalLink'
+import { citationUrlKey } from '@/lib/citation-parser'
 import {
   useRemoteImagesAllowed,
   withRemoteImages,
@@ -104,22 +105,24 @@ function dropRemoteImages() {
 
 const WEB_CITE_MARKER = /\[\[cite:\s*([^\]\s]+?)\s*\]\]/g
 
-// Models sometimes drop the scheme (e.g. "example.com/x"); normalize to https.
-function normalizeCiteUrl(raw: string): string {
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
-}
-
 // Convert model-emitted [[cite:URL]] markers into anchors the Anchor override
-// renders as circular favicon chips.
-function linkifyWebCitations(text: string): string {
+// renders as circular favicon chips. Only a URL among the message's own web
+// sources becomes a chip, pointing at that source's address; any other marker
+// is dropped, since a chip claims "this came from that page" and a model can
+// name a page it never read (it has cited invented example.com addresses for
+// chunks of an attached document).
+export function linkifyWebCitations(
+  text: string,
+  citable: ReadonlyMap<string, string> | undefined
+): string {
   if (!text.includes('[[cite:')) return text
   return text
     .replace(/\[\[cite:\s*\]\]/g, '')
-    .replace(
-      WEB_CITE_MARKER,
-      (_m, url: string) =>
-        `[cite](#webcite-${encodeURIComponent(normalizeCiteUrl(url))})`
-    )
+    .replace(WEB_CITE_MARKER, (_m, url: string) => {
+      const key = citationUrlKey(url)
+      const source = key ? citable?.get(key) : undefined
+      return source ? `[cite](#webcite-${encodeURIComponent(source)})` : ''
+    })
 }
 
 interface MarkdownProps {
@@ -129,6 +132,9 @@ interface MarkdownProps {
   isUser?: boolean
   isStreaming?: boolean
   messageId?: string
+  /** The message's web sources (see `citableWebSources`): the only URLs an
+   *  inline [[cite:URL]] marker may show as a source chip. */
+  citableUrls?: ReadonlyMap<string, string>
   isAnimating?: boolean
   /**
    * Content a third-party extension authored (see lib/extensions/authorship).
@@ -205,7 +211,15 @@ const fixEmphasisFlanking = (s: string): string =>
 const CODE_BLOCK = /(```[\s\S]*?```|`[^`\n]+`)/g
 const BRACKET_MATH =
   /(\$\$[\s\S]*?\$\$|(?<!\\)\\\[[\s\S]*?\\\]|(?<!\\)\\\(.*?\\\))/g
-const tok = (kind: 'C' | 'L', n: number) => `\uE000${kind}${n}\uE000`
+const tok = (kind: 'C' | 'L' | 'U', n: number) => `\uE000${kind}${n}\uE000`
+
+// Addresses are lifted out with code: the emphasis fix would put a ZWSP inside
+// one ("wiki/Rust_(programming_language)" became "Rust_\u200b(" and the link went
+// to a different page), and the currency escape would rewrite a "$5" in a query.
+// A [[cite:URL]] marker, a markdown link's destination, and a bare http(s) URL,
+// each allowing one level of balanced parentheses as Wikipedia titles use.
+const URL_LIKE =
+  /\[\[cite:[^\]]*\]\]|\]\((?:[^()\s]|\([^()\s]*\))*\)|https?:\/\/(?:[^\s<>()[\]*]|\([^\s<>()]*\))+/g
 
 // Mask genuine inline $…$ math; leave currency/identifiers ($5, a$b) in place.
 // Per-line so a stray $ can't swallow the rest.
@@ -264,9 +278,11 @@ const normalizeLatex = (input: string): string => {
 
   const code: string[] = []
   const math: string[] = []
+  const urls: string[] = []
 
   let s = input
     .replace(CODE_BLOCK, (m) => tok('C', code.push(m) - 1))
+    .replace(URL_LIKE, (m) => tok('U', urls.push(m) - 1))
     .replace(BRACKET_MATH, (m) => tok('L', math.push(m) - 1))
 
   s = maskInlineMath(s, math)
@@ -280,6 +296,7 @@ const normalizeLatex = (input: string): string => {
     if (expr.startsWith('\\(')) return `$${expr.slice(2, -2).trim()}$`
     return expr
   })
+  s = s.replace(/\uE000U(\d+)\uE000/g, (_, n) => urls[Number(n)])
   s = s.replace(/\uE000C(\d+)\uE000/g, (_, n) => code[Number(n)])
 
   if (latexCache.size > 100) {
@@ -296,6 +313,7 @@ function RenderMarkdownComponent({
   isUser,
   components,
   messageId,
+  citableUrls,
   isAnimating,
   isStreaming,
   noRemoteImages: noRemoteImagesProp,
@@ -318,9 +336,10 @@ function RenderMarkdownComponent({
   const normalizedContent = useMemo(
     () =>
       linkifyWebCitations(
-        isStreaming ? effectiveContent : normalizeLatex(effectiveContent)
+        isStreaming ? effectiveContent : normalizeLatex(effectiveContent),
+        citableUrls
       ),
-    [effectiveContent, isStreaming]
+    [effectiveContent, isStreaming, citableUrls]
   )
 
   const mergedComponents = useMemo<Components>(() => {
@@ -336,9 +355,13 @@ function RenderMarkdownComponent({
         )
       }
       if (typeof href === 'string' && href.startsWith('#webcite-')) {
+        // The link may be the model's own markdown rather than a converted
+        // marker, so it is checked against the sources here too.
         const url = webCitationUrl(href)
-        return url ? (
-          <WebCitationChip messageId={messageId} url={url} />
+        const key = url ? citationUrlKey(url) : null
+        const source = key ? citableUrls?.get(key) : undefined
+        return source ? (
+          <WebCitationChip messageId={messageId} url={source} />
         ) : (
           <>{children}</>
         )
@@ -370,7 +393,7 @@ function RenderMarkdownComponent({
       return <>{children}</>
     }
     return { a: Anchor, table: MarkdownTable, ...(components ?? {}) } as Components
-  }, [components, messageId])
+  }, [components, messageId, citableUrls])
 
   // Interactive HTML artifacts: only when the user opted in and the stream is
   // complete (an incomplete fence must not be torn out mid-token). Splitting the
@@ -502,10 +525,22 @@ function StreamdownViewComponent({
 }
 
 const StreamdownView = memo(StreamdownViewComponent)
+// Same sources, whether or not the map was rebuilt for a new parts array.
+function sameSources(
+  a: ReadonlyMap<string, string> | undefined,
+  b: ReadonlyMap<string, string> | undefined
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.size !== b.size) return false
+  for (const [k, v] of a) if (b.get(k) !== v) return false
+  return true
+}
+
 export const RenderMarkdown = memo(
   RenderMarkdownComponent,
   (prevProps, nextProps) =>
     prevProps.content === nextProps.content &&
     prevProps.isStreaming === nextProps.isStreaming &&
-    prevProps.noRemoteImages === nextProps.noRemoteImages
+    prevProps.noRemoteImages === nextProps.noRemoteImages &&
+    sameSources(prevProps.citableUrls, nextProps.citableUrls)
 )

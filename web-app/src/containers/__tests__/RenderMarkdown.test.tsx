@@ -7,6 +7,7 @@ import {
 } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { RenderMarkdown } from '../RenderMarkdown'
+import { citableWebSources } from '@/lib/citation-parser'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { openExternalUrl } from '@/lib/externalLink'
 
@@ -622,6 +623,7 @@ describe('RenderMarkdown', () => {
         <RenderMarkdown
           content={'[1](#cite-message-1) [cite](#webcite-https%3A%2F%2Fexample.com%2Fsource)'}
           isStreaming={isStreaming}
+          citableUrls={citableWebSources(['https://example.com/source'])}
         />
       )
       // With no grounding-store entry, CitationLink retains its fallback anchor.
@@ -648,6 +650,7 @@ describe('RenderMarkdown', () => {
         <RenderMarkdown
           content={'Paris is the capital of France.[[cite:https://en.wikipedia.org/wiki/Paris]]'}
           messageId="m1"
+          citableUrls={citableWebSources(['https://en.wikipedia.org/wiki/Paris'])}
         />
       )
       const link = container.querySelector(
@@ -664,6 +667,7 @@ describe('RenderMarkdown', () => {
         <RenderMarkdown
           content={'The TPU is fast.[[cite:example.com/article/foo-bar]]'}
           messageId="m3"
+          citableUrls={citableWebSources(['https://example.com/article/foo-bar'])}
         />
       )
       const link = container.querySelector(
@@ -672,6 +676,74 @@ describe('RenderMarkdown', () => {
       expect(link).toBeTruthy()
       expect(link?.querySelector('img, svg')).toBeTruthy()
       expect(container.textContent).not.toContain('[[cite:')
+    })
+
+    it('points the chip at the source the tool returned, not the spelling the model used', () => {
+      const { container } = render(
+        <RenderMarkdown
+          content={'Rust 1.100.1 is out.[[cite:http://Blog.rust-lang.org/2026/11/27/Rust-1.100.1]]'}
+          messageId="m4"
+          citableUrls={citableWebSources(['https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/'])}
+        />
+      )
+      expect(
+        container.querySelector('a[href="https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/"]')
+      ).toBeTruthy()
+    })
+
+    it('keeps a cited address with parentheses intact', () => {
+      // The emphasis fix once put a ZWSP after "Rust_", so the chip was dropped
+      // (and before sources were checked, it linked to a page that does not exist).
+      const url = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+      const { container } = render(
+        <RenderMarkdown
+          content={`Rust is a language.[[cite:${url}]] More text.`}
+          messageId="m8"
+          citableUrls={citableWebSources([url])}
+        />
+      )
+      const link = container.querySelector('a')
+      expect(link?.getAttribute('href')).toBe(
+        'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+      )
+    })
+
+    it('drops a marker naming a URL the message never got from a web tool', () => {
+      // What a model wrote for a chunk of an attached document, in-app.
+      const { container } = render(
+        <RenderMarkdown
+          content={'The codename is ORCHID-7731.[[cite:https://example.com/bluefinch-memo_chunk_336]]'}
+          messageId="m5"
+          citableUrls={citableWebSources(['https://en.wikipedia.org/wiki/Paris'])}
+        />
+      )
+      expect(container.querySelector('a, img')).toBeNull()
+      expect(container.textContent).not.toContain('[[cite:')
+      expect(container.textContent).not.toContain('example.com')
+      expect(container.textContent).toContain('The codename is ORCHID-7731.')
+    })
+
+    it('drops every marker when the message has no web sources', () => {
+      const { container } = render(
+        <RenderMarkdown
+          content={'Fact.[[cite:https://en.wikipedia.org/wiki/Paris]]'}
+          messageId="m6"
+        />
+      )
+      expect(container.querySelector('a, img')).toBeNull()
+      expect(container.textContent?.replace(/\u200b/g, '').trim()).toBe('Fact.')
+    })
+
+    it('keeps a hand-written #webcite link to an unknown URL as plain text', () => {
+      const { container } = render(
+        <RenderMarkdown
+          content={'Fact [cite](#webcite-https%3A%2F%2Fexample.com%2Fmade-up)'}
+          messageId="m7"
+          citableUrls={citableWebSources(['https://en.wikipedia.org/wiki/Paris'])}
+        />
+      )
+      expect(container.querySelector('a, img')).toBeNull()
+      expect(container.textContent).toContain('cite')
     })
 
     it('leaves text without markers untouched', () => {
@@ -698,6 +770,24 @@ describe('RenderMarkdown', () => {
       expect(fireEvent.click(link!)).toBe(false)
       expect(openExternalUrl).toHaveBeenCalledTimes(1)
       expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/a?b=1')
+    })
+
+    it.each([
+      ['a bare URL', 'See https://en.wikipedia.org/wiki/Rust_(programming_language) now.'],
+      ['a link destination', 'See [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) now.'],
+    ])('leaves %s with "_(" and "_." untouched by the emphasis fix', (_label, content) => {
+      const { container } = render(<RenderMarkdown content={content} />)
+      const href = container.querySelector('a')?.getAttribute('href')
+      expect(href).toBe('https://en.wikipedia.org/wiki/Rust_(programming_language)')
+      expect(href).not.toContain('%E2%80%8B')
+    })
+
+    it('still fixes emphasis next to a URL', () => {
+      const { container } = render(
+        <RenderMarkdown content={'**bold**, see https://a.com/x_y.'} />
+      )
+      expect(container.querySelector('strong, [data-streamdown="strong"]')).toHaveTextContent('bold')
+      expect(container.querySelector('a')?.getAttribute('href')).toBe('https://a.com/x_y')
     })
 
     it('rejects mailto links under the HTTP(S)-only chat policy', () => {

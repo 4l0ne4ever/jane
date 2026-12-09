@@ -53,6 +53,7 @@ import {
  getDefaultEmbeddingModelId,
  setDefaultEmbeddingModelId,
  fileName,
+ splitGgufSiblings,
  type EmbedBatchResult,
 } from './util'
 import {
@@ -2137,6 +2138,11 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
 
   // Calculate file sizes
   let size_bytes = (await fs.fileStat(fullModelPath)).size
+  // A split model's size is all of its parts.
+  for (const part of splitGgufSiblings(fullModelPath)) {
+   const stat = await fs.fileStat(part).catch(() => null)
+   if (stat && !stat.isDirectory) size_bytes += stat.size
+  }
   if (mmprojPath) {
    size_bytes += (
     await fs.fileStat(await joinPath([janDataFolderPath, mmprojPath]))

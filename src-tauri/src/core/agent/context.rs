@@ -770,6 +770,11 @@ mod tests {
     fn scratch_project(tag: &str) -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("jan_ctx_test_{tag}_{n}"));
+        // The whole directory, not just the store: the path repeats from run to
+        // run, and a run that panicked before its cleanup would otherwise hand
+        // its leftovers (a git repository left on another branch, say) to every
+        // later run.
+        let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(crate::core::agent::project::store_root(&root));
         std::fs::create_dir_all(&root).unwrap();
         root

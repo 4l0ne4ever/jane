@@ -24,6 +24,23 @@ interface ProxyState {
  * The last segment of a host path. Pure string work: the paths come from the
  * host on either platform, so both separators count.
  */
+/**
+ * The other files of a split GGUF (`x-00001-of-00003.gguf` → parts 2 and 3,
+ * same folder), or [] when `path` is not the first part of one. llama.cpp
+ * loads the rest of a split model through its first part.
+ */
+export function splitGgufSiblings(path: string): string[] {
+  const m = /^(.*)-00001-of-(\d{5})\.gguf$/i.exec(path)
+  if (!m) return []
+  const total = Number(m[2])
+  const ext = path.slice(-'.gguf'.length)
+  const out: string[] = []
+  for (let part = 2; part <= total; part++) {
+    out.push(`${m[1]}-${String(part).padStart(5, '0')}-of-${m[2]}${ext}`)
+  }
+  return out
+}
+
 export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
 }

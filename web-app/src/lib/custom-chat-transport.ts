@@ -2035,7 +2035,8 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       'using the exact marker [[cite:URL]], where URL is the full source URL',
       'from a web_search result (for example: [[cite:https://example.com/page]]).',
       'Cite each distinct source you rely on; do not add a separate references',
-      'or sources section.',
+      'or sources section. Use the marker only for web results: never for an',
+      'attached document or anything else.',
     ].join(' ')
   }
 

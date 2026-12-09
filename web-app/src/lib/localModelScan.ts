@@ -79,6 +79,11 @@ interface LocalModelScanState {
   error: string | null
   /** Folders the user added to the search, kept for rescans this session. */
   extraDirs: string[]
+  /** Found models the user unticked (by path). Everything else new is
+   *  selected, so a model a rescan finds starts ticked and an untick
+   *  survives leaving the page. */
+  unticked: string[]
+  setUnticked: (paths: string[]) => void
   scan: (extraDir?: string) => Promise<void>
 }
 
@@ -90,6 +95,8 @@ export const useLocalModelScan = create<LocalModelScanState>()((set, get) => ({
   result: null,
   error: null,
   extraDirs: [],
+  unticked: [],
+  setUnticked: (unticked) => set({ unticked }),
   scan: async (extraDir) => {
     const extraDirs =
       extraDir && !get().extraDirs.includes(extraDir)

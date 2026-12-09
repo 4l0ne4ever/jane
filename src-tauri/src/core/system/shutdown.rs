@@ -26,7 +26,12 @@ pub async fn shutdown_cleanup<R: Runtime>(app: &AppHandle<R>) {
         log::warn!("settings exit flush failed: {e}");
     }
 
-    // No agent shell (or child it spawned) may outlive the app.
+    // No agent shell (or child it spawned) may outlive the app. Not under the
+    // test harness: the registry is process-wide, so a test driving this
+    // teardown reaped the shells of every test running beside it (a loop test's
+    // `sleep 60` came back "[terminated by signal]"). proc.rs keeps kill_all out
+    // of its own tests for the same reason.
+    #[cfg(not(test))]
     tauri_plugin_agent_tools::tools::proc::kill_all();
 
     let state = app.state::<AppState>();

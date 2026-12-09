@@ -315,10 +315,7 @@ impl Scanner {
         }
         for engine in ["llamacpp", "mlx"] {
             let models = jan_data.join(engine).join("models");
-            let Ok(read) = fs::read_dir(&models) else { continue };
-            let mut dirs: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
-            dirs.sort();
-            for dir in dirs {
+            for dir in model_dirs(&models) {
                 let Some(cfg) = read_model_yml(&dir.join("model.yml"), jan_data) else { continue };
                 let name = cfg.name.clone().unwrap_or_else(|| file_name(&dir));
                 if engine == "mlx" {
@@ -352,6 +349,32 @@ impl Scanner {
             }
         }
     }
+}
+
+/// The folders under an engine's `models` folder that hold a `model.yml`,
+/// found the way the engines list them: a folder with one is a model (its
+/// path below `models` is the id, `org/repo` for Hub downloads), any other
+/// folder is searched further. Depth-limited, links not followed.
+pub(crate) fn model_dirs(models_root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![(models_root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if dir != models_root && dir.join("model.yml").is_file() {
+            out.push(dir);
+            continue;
+        }
+        if depth >= 6 {
+            continue;
+        }
+        let Ok(read) = fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 pub(crate) struct ModelYml {
@@ -391,9 +414,8 @@ pub(crate) fn read_model_yml(path: &Path, data_folder: &Path) -> Option<ModelYml
 pub(crate) fn imported_paths(jane_data: &Path) -> HashSet<PathBuf> {
     let mut out = HashSet::new();
     for engine in ["llamacpp", "mlx"] {
-        let Ok(read) = fs::read_dir(jane_data.join(engine).join("models")) else { continue };
-        for entry in read.flatten() {
-            let Some(cfg) = read_model_yml(&entry.path().join("model.yml"), jane_data) else {
+        for dir in model_dirs(&jane_data.join(engine).join("models")) {
+            let Some(cfg) = read_model_yml(&dir.join("model.yml"), jane_data) else {
                 continue;
             };
             if let Ok(c) = cfg.model_path.canonicalize() {
@@ -415,9 +437,8 @@ pub(crate) fn imported_paths(jane_data: &Path) -> HashSet<PathBuf> {
 pub(crate) fn imported_sizes(jane_data: &Path) -> HashSet<u64> {
     let mut out = HashSet::new();
     for engine in ["llamacpp", "mlx"] {
-        let Ok(read) = fs::read_dir(jane_data.join(engine).join("models")) else { continue };
-        for entry in read.flatten() {
-            let Some(cfg) = read_model_yml(&entry.path().join("model.yml"), jane_data) else {
+        for dir in model_dirs(&jane_data.join(engine).join("models")) {
+            let Some(cfg) = read_model_yml(&dir.join("model.yml"), jane_data) else {
                 continue;
             };
             let size = if cfg.model_path.is_dir() {
@@ -464,6 +485,21 @@ fn split_re() -> &'static regex::Regex {
 fn split_part(name: &str) -> Option<(u32, u32)> {
     let c = split_re().captures(name)?;
     Some((c[2].parse().ok()?, c[3].parse().ok()?))
+}
+
+/// The later parts of a split GGUF whose first part is `path` (none when it
+/// is not a first part).
+pub(crate) fn split_siblings(path: &Path) -> Vec<PathBuf> {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return Vec::new() };
+    let Some(c) = split_re().captures(name) else { return Vec::new() };
+    if &c[2] != "00001" {
+        return Vec::new();
+    }
+    let total: u32 = c[3].parse().unwrap_or(0);
+    let ext = &name[name.len() - ".gguf".len()..];
+    (2..=total)
+        .map(|i| path.with_file_name(format!("{}-{i:05}-of-{}{ext}", &c[1], &c[3])))
+        .collect()
 }
 
 fn split_total_size(files: &[(PathBuf, String)], first: &str, total: u32) -> u64 {
@@ -623,6 +659,17 @@ fn ollama_model_name(manifests: &Path, manifest: &Path) -> String {
     }
 }
 
+/// Upstream Jan's data folder: the one its `settings.json` names (users can
+/// move it), else its default `<app dir>/data`.
+fn upstream_jan_data_folder(app_dir: &Path) -> PathBuf {
+    fs::read_to_string(app_dir.join("settings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("data_folder")?.as_str().map(PathBuf::from))
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(|| app_dir.join("data"))
+}
+
 /// Folders other apps keep models in, by source, plus how deep to look.
 fn known_roots(home: &Path, lmstudio_models: PathBuf) -> Vec<(PathBuf, usize, FoundSource)> {
     let mut roots = Vec::new();
@@ -668,8 +715,8 @@ pub fn scan_machine(home: &Path, jane_data: &Path, extra_dirs: &[PathBuf]) -> (V
     scanner.set_imported_sizes(imported_sizes(jane_data));
     // Named sources first: they give the best names for a file also reached
     // through a generic folder walk.
-    if let Some(jan_data) = crate::core::app::paths::data_dir().map(|d| d.join("Jan").join("data")) {
-        scanner.scan_jan_data(&jan_data);
+    if let Some(app_dir) = crate::core::app::paths::data_dir().map(|d| d.join("Jan")) {
+        scanner.scan_jan_data(&upstream_jan_data_folder(&app_dir));
     }
     let ollama_root = std::env::var_os("OLLAMA_MODELS")
         .map(PathBuf::from)
@@ -920,6 +967,48 @@ mod tests {
         } else {
             assert!(p.is_empty());
         }
+    }
+
+    #[test]
+    fn finds_nested_model_ids_like_the_engines_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let jane = dir.path().join("Jane/data");
+        let external = dir.path().join("ext/Nested.gguf");
+        gguf(&external, 10, 2000);
+        let yml = jane.join("llamacpp/models/unsloth/Qwen3-4B-GGUF/model.yml");
+        fs::create_dir_all(yml.parent().unwrap()).unwrap();
+        fs::write(&yml, format!("model_path: {}\n", external.display())).unwrap();
+        // A model folder's own subfolders are not separate models.
+        fs::create_dir_all(jane.join("llamacpp/models/unsloth/Qwen3-4B-GGUF/x")).unwrap();
+        fs::write(
+            jane.join("llamacpp/models/unsloth/Qwen3-4B-GGUF/x/model.yml"),
+            "model_path: /nope\n",
+        )
+        .unwrap();
+
+        let dirs = model_dirs(&jane.join("llamacpp/models"));
+        assert_eq!(dirs, vec![yml.parent().unwrap().to_path_buf()]);
+        assert!(imported_paths(&jane).contains(&external.canonicalize().unwrap()));
+        assert!(imported_sizes(&jane).contains(&2000));
+    }
+
+    #[test]
+    fn follows_upstream_jans_moved_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Jan");
+        fs::create_dir_all(&app).unwrap();
+        assert_eq!(upstream_jan_data_folder(&app), app.join("data"));
+        let moved = dir.path().join("elsewhere/jan-data");
+        fs::create_dir_all(&moved).unwrap();
+        fs::write(
+            app.join("settings.json"),
+            serde_json::json!({ "data_folder": moved }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(upstream_jan_data_folder(&app), moved);
+        // A setting naming a missing folder falls back to the default.
+        fs::write(app.join("settings.json"), r#"{"data_folder":"/no/such/dir"}"#).unwrap();
+        assert_eq!(upstream_jan_data_folder(&app), app.join("data"));
     }
 
     #[test]

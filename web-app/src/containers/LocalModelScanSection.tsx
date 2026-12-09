@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FolderSearch, HardDriveDownload, Loader, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -24,11 +24,10 @@ let autoScanned = false
  */
 export function LocalModelScanSection({ onAdded }: { onAdded?: () => void }) {
   const { t } = useTranslation()
-  const { scanning, result, error, scan } = useLocalModelScan()
+  const { scanning, result, error, scan, unticked, setUnticked } = useLocalModelScan()
   const providers = useModelProvider((s) => s.providers)
   const setProviders = useModelProvider((s) => s.setProviders)
   const appleSilicon = isAppleSilicon(useHardware((s) => s.hardwareData))
-  const [selected, setSelected] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState<{ done: number; total: number } | null>(null)
 
   useEffect(() => {
@@ -44,29 +43,18 @@ export function LocalModelScanSection({ onAdded }: { onAdded?: () => void }) {
   )
   const alreadyCount = (result?.models.length ?? 0) - fresh.length
 
-  // Preselect usable models the first time a scan shows them; a rescan keeps
-  // what the user unticked.
-  const shownRef = useRef<Set<string>>(new Set())
-  useEffect(() => {
-    setSelected((prev) => {
-      const next = new Set<string>()
-      for (const m of fresh) {
-        if (!usable(m)) continue
-        if (shownRef.current.has(m.path) ? prev.has(m.path) : true) next.add(m.path)
-        shownRef.current.add(m.path)
-      }
-      return next
-    })
+  // Every usable new model is ticked unless the user unticked it (kept in
+  // the store, so it survives leaving the page and rescans).
+  const selected = useMemo(() => {
+    const off = new Set(unticked)
+    return new Set(fresh.filter((m) => usable(m) && !off.has(m.path)).map((m) => m.path))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fresh, appleSilicon])
+  }, [fresh, unticked, appleSilicon])
 
   const toggle = (path: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      return next
-    })
+    setUnticked(
+      unticked.includes(path) ? unticked.filter((p) => p !== path) : [...unticked, path]
+    )
 
   const pickFolder = async () => {
     const dir = await getServiceHub().dialog().open({ multiple: false, directory: true })
@@ -117,8 +105,7 @@ export function LocalModelScanSection({ onAdded }: { onAdded?: () => void }) {
   const selectedCount = fresh.filter((m) => selected.has(m.path) && usable(m)).length
   const usableCount = fresh.filter(usable).length
   const allSelected = usableCount > 0 && selectedCount === usableCount
-  const toggleAll = () =>
-    setSelected(allSelected ? new Set() : new Set(fresh.filter(usable).map((m) => m.path)))
+  const toggleAll = () => setUnticked(allSelected ? fresh.map((m) => m.path) : [])
 
   return (
     <section
