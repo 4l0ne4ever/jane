@@ -50,8 +50,9 @@ export const RunWithOtherEngine = memo(function RunWithOtherEngine({
       // Jane keeps a GGUF as model.gguf; other apps list it by this name.
       fileName: format === 'gguf' ? `${repoId.split('/')[1]}.gguf` : undefined,
       name,
+      names: [modelId, name],
     }),
-    [repoId, format, name]
+    [repoId, format, name, modelId]
   )
 
   return (

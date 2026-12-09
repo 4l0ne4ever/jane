@@ -567,6 +567,7 @@ function HubModelDetailContent() {
                                   format: weightFormat,
                                   fileName,
                                   name: versionName.split('/').pop() ?? versionName,
+                                  names: modelNames,
                                 }}
                                 sha256={hubFile?.sha256}
                                 sizeBytes={hubFile?.size_bytes}

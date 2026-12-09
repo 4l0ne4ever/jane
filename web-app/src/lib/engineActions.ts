@@ -6,13 +6,21 @@
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import { useLocalTools } from '@/hooks/useLocalTools'
 import {
+  splashDraft,
   importLocatedModel,
   linkIntoLmStudio,
   linkIntoOllama,
   lmStudioModelKey,
   ollamaModelName,
 } from '@/lib/engineLinks'
-import { ggufVariantTag, type EngineId, type WeightFormat } from '@/lib/modelEngines'
+import {
+  SPLASH_FAMILIES_FALLBACK,
+  ggufVariantTag,
+  splashFamilyOf,
+  type EngineId,
+  type WeightFormat,
+} from '@/lib/modelEngines'
+import { useSplashFamilies } from '@/hooks/useEngineHost'
 import type { LinkSource } from '@/lib/variantEnginePlan'
 
 /** One Hub file (GGUF) or repository (MLX), as an engine needs to name it. */
@@ -23,6 +31,35 @@ export interface HubVariantRef {
   fileName?: string
   /** A display name. */
   name: string
+  /** Other names the model goes by (base models): find its Splash family. */
+  names?: readonly string[]
+}
+
+/** The Splash family `ref` belongs to, by the families Splash reported. */
+export function splashFamilyOfRef(ref: HubVariantRef): string | null {
+  const families = useSplashFamilies.getState().families ?? SPLASH_FAMILIES_FALLBACK
+  return splashFamilyOf(
+    [...(ref.names ?? []), ref.repoId, ref.name, ref.fileName ?? ''],
+    families
+  )
+}
+
+/**
+ * Makes sure Splash's speed-up draft for `ref`'s family is in the Hugging
+ * Face cache: Splash serving files already on this computer never downloads
+ * it (it asks no Hub then). `onDownload` hears its size before a download.
+ */
+export async function ensureSplashDraft(
+  ref: HubVariantRef,
+  onDownload?: (bytes: number) => void
+): Promise<void> {
+  const family = splashFamilyOfRef(ref)
+  if (!family) throw new Error(`Splash runs no model family ${ref.name} belongs to`)
+  const draft = await splashDraft(family, false)
+  if (draft.missingBytes <= 0) return
+  onDownload?.(draft.missingBytes)
+  const after = await splashDraft(family, true)
+  if (after.missingBytes > 0) throw new Error(`The download of ${draft.repo} did not finish`)
 }
 
 /**
@@ -91,7 +128,7 @@ export async function addToEngine(
   engine: EngineId,
   source: LinkSource,
   ref: HubVariantRef,
-  opts: { janeId: string; allowCopy?: boolean }
+  opts: { janeId: string; allowCopy?: boolean; onDraftDownload?: (bytes: number) => void }
 ): Promise<AddResult> {
   const tag = refTag(ref)
   switch (engine) {
@@ -127,6 +164,7 @@ export async function addToEngine(
       return { modelId: link.name, copied: link.copied }
     }
     case 'splash':
+      await ensureSplashDraft(ref, opts.onDraftDownload)
       await useLocalTools.getState().serveSplash(ref.repoId, {
         modelDir: source.path,
         mmprojPath: source.mmprojPath,

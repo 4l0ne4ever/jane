@@ -380,6 +380,7 @@
     "checking": "Checking…",
     "otherEngines": "Run with another engine",
     "inEngine": "In {{engine}}",
-    "noOtherEngine": "No other engine on this computer can run this model."
+    "noOtherEngine": "No other engine on this computer can run this model.",
+    "splashDraft": "Downloading Splash's speed-up draft for this model family ({{size}}), once. Splash starts when it is done."
   }
 }

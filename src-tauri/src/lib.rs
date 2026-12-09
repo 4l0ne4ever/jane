@@ -503,6 +503,7 @@ pub fn run() {
         core::local_tools::engines::link_model_into_lmstudio,
         core::local_tools::engines::link_gguf_into_ollama,
         core::local_tools::engines::splash_families,
+            core::local_tools::engines::splash_draft,
         core::local_tools::engines::jane_model_files,
         core::local_tools::engines::lmstudio_model_key,
         core::local_tools::commands::unload_lmstudio_model,

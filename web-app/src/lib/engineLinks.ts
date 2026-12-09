@@ -141,6 +141,21 @@ export function splashFamilies(): Promise<string[]> {
   return invoke<string[]>('splash_families')
 }
 
+export interface SplashDraft {
+  /** The family's DFlash2 draft repository. */
+  repo: string
+  /** What the Hugging Face cache still lacks of it. */
+  missingBytes: number
+}
+
+/**
+ * A Splash family's speed-up draft: how much of it is missing, or with
+ * `fetch`, downloading it. Splash serving local files never downloads it.
+ */
+export function splashDraft(family: string, fetch: boolean): Promise<SplashDraft> {
+  return invoke<SplashDraft>('splash_draft', { family, fetch })
+}
+
 /** Lets llama.cpp / MLX read a model the last lookup found. */
 export function allowLocatedModel(path: string, mmprojPath?: string | null): Promise<void> {
   return invoke('allow_located_model', { path, mmprojPath: mmprojPath ?? null })

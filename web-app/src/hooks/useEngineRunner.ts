@@ -65,7 +65,14 @@ export function useEngineRunner(
       setBusy(true)
       try {
         if (engine === 'splash') toast.info(t('jane:engines.splashStarting', { model: name }))
-        const result = await addToEngine(engine, source, ref, { janeId, allowCopy })
+        const result = await addToEngine(engine, source, ref, {
+          janeId,
+          allowCopy,
+          onDraftDownload: (bytes) =>
+            toast.info(t('jane:engines.splashDraft', { size: formatBytes(bytes) }), {
+              duration: 10_000,
+            }),
+        })
         onChanged?.()
         toast.success(
           result.copied

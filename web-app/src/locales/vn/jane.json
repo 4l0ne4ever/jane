@@ -380,6 +380,7 @@
     "checking": "Đang kiểm tra…",
     "otherEngines": "Chạy bằng engine khác",
     "inEngine": "Có trong {{engine}}",
-    "noOtherEngine": "Không có engine nào khác trên máy chạy được model này."
+    "noOtherEngine": "Không có engine nào khác trên máy chạy được model này.",
+    "splashDraft": "Đang tải bản nháp tăng tốc của Splash cho dòng model này ({{size}}), chỉ một lần. Tải xong Splash sẽ tự chạy."
   }
 }

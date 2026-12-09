@@ -686,6 +686,85 @@ pub async fn splash_families<R: Runtime>(window: WebviewWindow<R>) -> Result<Vec
     parse_families(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Asks Splash's own code for a family's DFlash2 draft: its repository and
+/// the bytes the Hugging Face cache still lacks, or (fetch) downloads them.
+/// Splash serving local files (`--model-dir`) never asks the Hub, so the
+/// draft must be in the cache first, at the commit Splash records for it.
+const SPLASH_DRAFT_PY: &str = r#"
+import contextlib, json, sys
+sys.path.insert(0, sys.argv[1])
+from install import families, hub
+family = families.named(sys.argv[3])
+if family is None:
+    sys.exit(f"Splash serves no model family called {sys.argv[3]}")
+repo = hub.Repository.resolve(family.draft_repo)
+names = sorted(repo.files)
+missing = sum(size for size, _ in repo.missing(names))
+if sys.argv[2] == "fetch" and missing:
+    with contextlib.redirect_stdout(sys.stderr):
+        repo.download(names)
+    missing = sum(size for size, _ in repo.missing(names))
+print(json.dumps({"repo": family.draft_repo, "missingBytes": missing}))
+"#;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SplashDraft {
+    pub repo: String,
+    pub missing_bytes: u64,
+}
+
+/// A family's speed-up draft (see [`SPLASH_DRAFT_PY`]): how much of it is
+/// missing, or, with `fetch`, downloading it.
+#[tauri::command]
+pub async fn splash_draft<R: Runtime>(
+    window: WebviewWindow<R>,
+    family: String,
+    fetch: bool,
+) -> Result<SplashDraft, String> {
+    require_main_window(&window)?;
+    if family.is_empty() || family.len() > 64 || !family.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err("Invalid model family".into());
+    }
+    let home = home()?;
+    let splash = super::locate(super::LocalTool::Splash, &home).ok_or("Splash is not installed")?;
+    let (python, script) =
+        splash_families_script(&splash).ok_or("This Splash does not report its model families")?;
+    let root = script
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("Unexpected Splash installation")?;
+    let mut cmd = tokio::process::Command::new(&python);
+    cmd.arg("-s")
+        .arg("-I")
+        .arg("-c")
+        .arg(SPLASH_DRAFT_PY)
+        .arg(root)
+        .arg(if fetch { "fetch" } else { "probe" })
+        .arg(&family)
+        .env("PATH", installer_path(&home))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let limit = Duration::from_secs(if fetch { 4 * 3600 } else { 120 });
+    let out = tokio::time::timeout(limit, cmd.output())
+        .await
+        .map_err(|_| "Splash took too long to get its speed-up draft".to_string())?
+        .map_err(|e| format!("Could not run Splash: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        // The last lines carry the reason; a traceback's start does not.
+        let tail: Vec<&str> = err.trim().lines().rev().take(3).collect();
+        return Err(tail.into_iter().rev().collect::<Vec<_>>().join("\n"));
+    }
+    parse_draft(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_draft(stdout: &str) -> Result<SplashDraft, String> {
+    let line = stdout.trim().lines().last().unwrap_or_default();
+    serde_json::from_str(line).map_err(|e| format!("Unexpected Splash draft report: {e}"))
+}
+
 fn parse_families(stdout: &str) -> Result<Vec<String>, String> {
     let report: serde_json::Value =
         serde_json::from_str(stdout.trim()).map_err(|e| format!("Unexpected Splash family report: {e}"))?;
@@ -997,6 +1076,16 @@ mod tests {
         assert!(jane_copies(&req("janhq/x", "gguf", file, None, Some(8)), data).is_empty());
         // MLX is not matched by size.
         assert!(jane_copies(&req("janhq/x", "mlx", None, None, Some(7)), data).is_empty());
+    }
+
+    #[test]
+    fn reads_the_draft_report() {
+        let out = "fetching…\n{\"repo\": \"incoai/Qwen3.6-35B-A3B-DFlash2\", \"missingBytes\": 1052826805}\n";
+        assert_eq!(
+            parse_draft(out).unwrap(),
+            SplashDraft { repo: "incoai/Qwen3.6-35B-A3B-DFlash2".into(), missing_bytes: 1052826805 }
+        );
+        assert!(parse_draft("Traceback").is_err());
     }
 
 }
