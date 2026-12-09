@@ -111,7 +111,7 @@ const WEB_CITE_MARKER = /\[\[cite:\s*([^\]\s]+?)\s*\]\]/g
 // is dropped, since a chip claims "this came from that page" and a model can
 // name a page it never read (it has cited invented example.com addresses for
 // chunks of an attached document).
-export function linkifyWebCitations(
+function linkifyWebCitations(
   text: string,
   citable: ReadonlyMap<string, string> | undefined
 ): string {
