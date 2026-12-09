@@ -19,11 +19,13 @@ import { useEffect, useMemo, useCallback, useState } from 'react'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useDownloadStore } from '@/hooks/useDownloadStore'
 import { useServiceHub } from '@/hooks/useServiceHub'
-import type { CatalogModel } from '@/services/models/types'
+import type { CatalogModel, ModelQuant } from '@/services/models/types'
 import { isSpecSidecar, pickSpecSibling } from '@/lib/specDraft'
 import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
+import { hubRepoId, mlxJaneModelId, repoFilePath } from '@/lib/hubModel'
+import { MlxModelDownloadAction } from '@/containers/MlxModelDownloadAction'
 import { useGeneralSetting } from '@/hooks/useGeneralSetting'
 import { ModelInfoHoverCard } from '@/containers/ModelInfoHoverCard'
 import { DEFAULT_MODEL_QUANTIZATIONS } from '@/constants/models'
@@ -35,7 +37,19 @@ import {
 } from '@/containers/ModelOverview'
 import { useModelVariants } from '@/hooks/useModelVariants'
 import { DeviceFitBadge } from '@/containers/DeviceFitBadge'
-import { parseFileSize } from '@/lib/modelCompatibility'
+import { parseFileSize, sumMlxModelBytes } from '@/lib/modelCompatibility'
+import { EngineChooser } from '@/containers/EngineChooser'
+import { HubEngineAction } from '@/containers/HubEngineAction'
+import { useEngineHost } from '@/hooks/useEngineHost'
+import {
+  builtInEngine,
+  compatibleEngines,
+  engineBlock,
+  engineOptions,
+  hubModelNames,
+  isSplitGguf,
+  type EngineId,
+} from '@/lib/modelEngines'
 
 type SearchParams = {
   repo: string
@@ -82,13 +96,20 @@ function HubModelDetailContent() {
     void ensureSources()
   }, [ensureSources])
 
+  // A curated model's repository, which its catalog name may leave out.
+  const catalogEntry = useMemo(
+    () => sources.find((model) => model.model_name === modelId),
+    [sources, modelId]
+  )
+  const catalogRepoId = catalogEntry ? hubRepoId(catalogEntry) : undefined
+
   useEffect(() => {
     let cancelled = false
     setRepoData(undefined)
     setIsLoadingRepo(true)
     serviceHub
       .models()
-      .fetchHuggingFaceRepo(repoParam || modelId, huggingfaceToken)
+      .fetchHuggingFaceRepo(repoParam || catalogRepoId || modelId, huggingfaceToken)
       .then((repoInfo) => {
         if (cancelled || !repoInfo) return
         const repoDetail = serviceHub
@@ -105,7 +126,7 @@ function HubModelDetailContent() {
     return () => {
       cancelled = true
     }
-  }, [serviceHub, modelId, repoParam, huggingfaceToken])
+  }, [serviceHub, modelId, repoParam, catalogRepoId, huggingfaceToken])
   // Find the model data from sources
   const modelData = useMemo(() => {
     return sources.find((model) => model.model_name === modelId) ?? repoData
@@ -113,10 +134,23 @@ function HubModelDetailContent() {
 
   // Speculative draft companions are paired with a real quant at download
   // time, not standalone models — keep them out of the selectable variant list.
-  const displayQuants = useMemo(
-    () => modelData?.quants?.filter((q) => !isSpecSidecar(q)) ?? [],
-    [modelData]
-  )
+  // An MLX repository is one model (its safetensors shards together): it is
+  // listed as a single row, so it gets the same memory, speed and engine
+  // choice as a GGUF variant.
+  const displayQuants = useMemo<ModelQuant[]>(() => {
+    const quants = modelData?.quants?.filter((q) => !isSpecSidecar(q)) ?? []
+    if (quants.length > 0 || !modelData?.is_mlx) return quants
+    const bytes = sumMlxModelBytes(modelData)
+    if (!bytes) return []
+    return [
+      {
+        model_id: modelData.model_name,
+        path: `https://huggingface.co/${hubRepoId(modelData)}`,
+        file_size: formatBytes(bytes),
+        size_bytes: bytes,
+      },
+    ]
+  }, [modelData])
 
   // Download processes
   const downloadProcesses = useMemo(
@@ -184,6 +218,37 @@ function HubModelDetailContent() {
     [readmeUrl, readmeContent, isLoadingReadme]
   )
   const { recommended: recommendedVariant } = useModelVariants(modelData)
+
+  // "Run with": the engine each row's action and speed estimate is for.
+  const engineHost = useEngineHost()
+  const weightFormat = modelData?.is_mlx ? 'mlx' : 'gguf'
+  const modelNames = useMemo(
+    () =>
+      modelData
+        ? hubModelNames(hubRepoId(modelData), [
+            ...(modelData.hf_tags ?? []),
+            ...(repoData?.hf_tags ?? []),
+          ])
+        : [],
+    [modelData, repoData?.hf_tags]
+  )
+  const repoEngineOptions = useMemo(
+    () => engineOptions({ format: weightFormat, names: modelNames }, engineHost),
+    [weightFormat, modelNames, engineHost]
+  )
+  const [chosenEngine, setChosenEngine] = useState<EngineId | null>(null)
+  const selectedEngine: EngineId =
+    chosenEngine && repoEngineOptions.some((o) => o.engine === chosenEngine && o.block === null)
+      ? chosenEngine
+      : builtInEngine(weightFormat)
+  // The Hub's own listing of each file (size, SHA-256): a repository lookup
+  // has them, the curated catalog may not.
+  // Keyed by the file's path in the repository: the catalog and a repository
+  // lookup name a quant's model_id differently (with or without the owner).
+  const hubFiles = useMemo(
+    () => new Map((repoData?.quants ?? []).map((q) => [repoFilePath(q.path), q])),
+    [repoData?.quants]
+  )
   useEffect(() => {
     setSelectedVariantId(null)
     setShowAllVariants(false)
@@ -350,6 +415,13 @@ function HubModelDetailContent() {
                   selectedId={selectedVariantId ?? recommendedVariant?.id ?? null}
                 />
 
+                <EngineChooser
+                  className="mb-4"
+                  options={repoEngineOptions}
+                  value={selectedEngine}
+                  onChange={setChosenEngine}
+                />
+
                 <div className="w-full overflow-x-auto">
                   <table className="w-full min-w-[500px]">
                     <thead>
@@ -381,11 +453,29 @@ function HubModelDetailContent() {
                             (e) => e.id === variant.model_id
                           )?.progress || 0
                         const activeProvider = modelData.is_mlx ? mlxProvider : llamaProvider
-                        const isDownloaded = activeProvider?.models.some(
+                        const janeLocalId = modelData.is_mlx
+                          ? mlxJaneModelId(modelData.model_name)
+                          : variant.model_id
+                        const janeModelId = activeProvider?.models.find(
                           (m: { id: string }) =>
-                            m.id === variant.model_id ||
-                            m.id === `${modelData.developer}/${variant.model_id}`
-                        )
+                            m.id === janeLocalId ||
+                            m.id === `${modelData.developer}/${janeLocalId}`
+                        )?.id
+                        const isDownloaded = janeModelId !== undefined
+                        // The file's path in the repository, from its download URL.
+                        const fileName = modelData.is_mlx ? undefined : repoFilePath(variant.path)
+                        const hubFile = modelData.is_mlx
+                          ? variant
+                          : fileName
+                            ? hubFiles.get(fileName)
+                            : undefined
+                        const rowSpec = {
+                          format: weightFormat,
+                          names: modelNames,
+                          split: fileName ? isSplitGguf(fileName) : false,
+                        } as const
+                        const rowBlock = engineBlock(selectedEngine, rowSpec, engineHost)
+                        const rowEngines = compatibleEngines(rowSpec, engineHost)
 
                         // Extract format from model_id
                         const format = modelData.is_mlx
@@ -395,7 +485,10 @@ function HubModelDetailContent() {
                             : 'GGUF'
 
                         // Extract version name (remove format suffix)
-                        const versionName = variant.model_id
+                        const versionName = (modelData.is_mlx
+                          ? modelData.model_name.split('/').pop() ?? variant.model_id
+                          : variant.model_id
+                        )
                           .replace(/_GGUF$/i, '')
                           .replace(/-GGUF$/i, '')
                           .replace(/_TensorRT$/i, '')
@@ -446,8 +539,9 @@ function HubModelDetailContent() {
                                 </span>
                                 <DeviceFitBadge
                                   compact
-                                  engine={modelData?.is_mlx ? 'mlx' : 'llamacpp'}
-                                  format={modelData?.is_mlx ? 'mlx' : 'gguf'}
+                                  engine={rowBlock === null ? selectedEngine : builtInEngine(weightFormat)}
+                                  format={weightFormat}
+                                  engines={rowEngines}
                                   modelBytes={parseFileSize(variant.file_size)}
                                 />
                               </div>
@@ -465,7 +559,22 @@ function HubModelDetailContent() {
                               className="py-3 px-2 text-right ml-auto"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              {(() => {
+                              <HubEngineAction
+                                engine={selectedEngine}
+                                block={rowBlock}
+                                variantRef={{
+                                  repoId: hubRepoId(modelData),
+                                  format: weightFormat,
+                                  fileName,
+                                  name: versionName.split('/').pop() ?? versionName,
+                                }}
+                                sha256={hubFile?.sha256}
+                                sizeBytes={hubFile?.size_bytes}
+                                janeId={janeModelId ?? janeLocalId}
+                                janeHas={isDownloaded}
+                                builtInCell={modelData.is_mlx ? (
+                                  <MlxModelDownloadAction model={modelData} />
+                                ) : (() => {
                                 if (isDownloading && !isDownloaded) {
                                   return (
                                     <div className="flex items-center justify-end gap-2">
@@ -536,6 +645,7 @@ function HubModelDetailContent() {
                                   </Button>
                                 )
                               })()}
+                              />
                             </td>
                           </tr>
                         )

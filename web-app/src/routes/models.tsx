@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { route } from '@/constants/routes'
 import HeaderPage from '@/containers/HeaderPage'
 import { LocalModelScanSection } from '@/containers/LocalModelScanSection'
+import { RunWithOtherEngine } from '@/containers/RunWithOtherEngine'
 import { useLocalModelScan } from '@/lib/localModelScan'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -112,11 +113,16 @@ function InstalledModelsPage() {
       ModelEngine,
       { count: number; bytes: number }
     >
+    // A linked model's file belongs to another app or folder (and is often
+    // listed there too): counting it here would count the same bytes twice.
+    let bytes = 0
     for (const m of all) {
       by[m.engine].count++
+      if (m.linked) continue
       by[m.engine].bytes += m.sizeBytes ?? 0
+      bytes += m.sizeBytes ?? 0
     }
-    return { by, bytes: all.reduce((s, m) => s + (m.sizeBytes ?? 0), 0) }
+    return { by, bytes }
   }, [all])
 
   const shown = useMemo(() => {
@@ -306,9 +312,22 @@ function InstalledModelsPage() {
                       )}
                     </div>
                   </div>
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                  <span
+                    className={cn(
+                      'shrink-0 font-mono text-xs tabular-nums text-muted-foreground',
+                      m.linked && 'opacity-60'
+                    )}
+                    title={m.linked ? t('jane:models.linkedSize') : undefined}
+                  >
                     {m.sizeBytes ? formatBytes(m.sizeBytes) : '—'}
                   </span>
+                  {(m.engine === 'llamacpp' || m.engine === 'mlx') && !m.embedding && (
+                    <RunWithOtherEngine
+                      modelId={m.id}
+                      name={m.name}
+                      format={m.engine === 'llamacpp' ? 'gguf' : 'mlx'}
+                    />
+                  )}
                   <Button
                     variant="ghost"
                     size="icon-sm"

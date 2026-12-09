@@ -30,6 +30,8 @@ interface DeviceFitBadgeProps {
   engine?: InferenceEngineId
   /** Weight format filter so only compatible engines are shown in the breakdown. */
   format?: ModelWeightFormat
+  /** Only these engines in the breakdown: the ones that can run the model. */
+  engines?: readonly InferenceEngineId[]
   /** Hide the tok/s estimate (for tight rows). */
   compact?: boolean
   className?: string
@@ -40,17 +42,19 @@ export const DeviceFitBadge = memo(function DeviceFitBadge({
   ctxLength,
   engine,
   format,
+  engines,
   compact,
   className,
 }: DeviceFitBadgeProps) {
   const { t } = useTranslation()
   const activeEngine: InferenceEngineId = engine ?? 'llamacpp'
-  const { fit, tokensPerSecond, engineSpeeds } = useDeviceFit(
+  const { fit, tokensPerSecond, engineSpeeds: allSpeeds } = useDeviceFit(
     modelBytes,
     ctxLength,
     activeEngine,
     format
   )
+  const engineSpeeds = engines ? allSpeeds.filter((s) => engines.includes(s.engine)) : allSpeeds
   if (fit === 'unknown') return null
 
   const tps = tokensPerSecond != null ? Math.max(1, Math.round(tokensPerSecond)) : null

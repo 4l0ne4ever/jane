@@ -308,7 +308,8 @@
     "confirmBodyLinked": "Jane only stops listing it: the file stays where it is and no space is freed.",
     "linked": "linked file",
     "linkedHint": "Jane uses this file where it is; removing it from Jane keeps the file.",
-    "removedLinked": "Removed {{name}} from Jane; the file stays where it was"
+    "removedLinked": "Removed {{name}} from Jane; the file stays where it was",
+    "linkedSize": "The original file's size: it stays where it is, so Jane uses no extra space for it."
   },
   "scan": {
     "title": "Models already on this computer",
@@ -342,5 +343,43 @@
       "folder": "Folder"
     },
     "selectAll": "Select all ({{count}})"
+  },
+  "engines": {
+    "runWith": "Run with",
+    "runWithHint": "Pick the engine to run this model with. A model already on this computer is shared, never downloaded or copied again.",
+    "builtIn": "Built in",
+    "notInstalled": "Not installed",
+    "block": {
+      "format": "{{engine}} cannot read this model's format.",
+      "appleSilicon": "{{engine}} needs a Mac with Apple Silicon for this model.",
+      "splashFamily": "Splash only runs the model families it has a speed-up draft for (Qwen3.6, Qwen3.8, Qwen4, Inkling, Flint…).",
+      "split": "Ollama cannot download a model split across several files."
+    },
+    "unsupported": "Not supported",
+    "use": "Use",
+    "install": "Install {{engine}}",
+    "addShared": "Add · 0 GB",
+    "addSharedTitle": "{{engine}} uses the copy already in {{source}}: nothing is downloaded or copied.",
+    "downloadWith": "Download",
+    "downloadAndRun": "Download & run",
+    "runShared": "Run · 0 GB",
+    "source": {
+      "jane": "Jane",
+      "huggingface": "the Hugging Face cache",
+      "lmstudio": "LM Studio",
+      "ollama": "Ollama"
+    },
+    "added": "{{model}} is ready in {{engine}}, sharing the file already on this computer (no extra space).",
+    "addedSymbolic": "{{model}} is ready in {{engine}}. It is on another drive, so it reads the file through a link: keep the original where it is.",
+    "copied": "{{model}} is ready in {{engine}} (copied, {{size}}).",
+    "needsCopy": "Ollama keeps its models on another drive or folder, so it needs its own copy of {{model}} ({{size}}).",
+    "copyAnyway": "Copy",
+    "downloadStarted": "Downloading {{model}} with {{engine}}.",
+    "splashStarting": "Starting {{model}} with Splash. The first start downloads its speed-up draft.",
+    "failed": "Could not add {{model}} to {{engine}}",
+    "checking": "Checking…",
+    "otherEngines": "Run with another engine",
+    "inEngine": "In {{engine}}",
+    "noOtherEngine": "No other engine on this computer can run this model."
   }
 }

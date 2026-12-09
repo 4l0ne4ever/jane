@@ -41,7 +41,7 @@ import {
 } from '@/lib/localRuntimes'
 import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
 import { Switch } from '@/components/ui/switch'
-import { useLocalRuntimes, type DownloadJob } from '@/hooks/useLocalRuntimes'
+import { jobPercent, useLocalRuntimes, type DownloadJob } from '@/hooks/useLocalRuntimes'
 import { useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useLiveResourcesPolling, useLiveResourcesStore } from '@/hooks/useLiveResources'
 import { estimateMemory } from '@/lib/memoryEstimate'
@@ -586,12 +586,6 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
       )}
     </section>
   )
-}
-
-function jobPercent(job: DownloadJob) {
-  const p = job.progress
-  if (!p || !p.totalBytes) return job.state === 'done' ? 100 : 0
-  return Math.min(100, (p.completedBytes / p.totalBytes) * 100)
 }
 
 function DownloadsPanel() {

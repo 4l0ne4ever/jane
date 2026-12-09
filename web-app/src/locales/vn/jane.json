@@ -308,7 +308,8 @@
     "confirmBodyLinked": "Jane chỉ gỡ khỏi danh sách: file vẫn nằm nguyên chỗ cũ, không giải phóng dung lượng.",
     "linked": "file liên kết",
     "linkedHint": "Jane dùng file này tại chỗ; gỡ khỏi Jane vẫn giữ nguyên file.",
-    "removedLinked": "Đã gỡ {{name}} khỏi Jane; file vẫn nằm nguyên chỗ cũ"
+    "removedLinked": "Đã gỡ {{name}} khỏi Jane; file vẫn nằm nguyên chỗ cũ",
+    "linkedSize": "Dung lượng của file gốc: file nằm nguyên chỗ cũ, Jane không tốn thêm dung lượng cho nó."
   },
   "scan": {
     "title": "Model có sẵn trên máy",
@@ -342,5 +343,43 @@
       "folder": "Thư mục"
     },
     "selectAll": "Chọn tất cả ({{count}})"
+  },
+  "engines": {
+    "runWith": "Chạy bằng",
+    "runWithHint": "Chọn engine để chạy model này. Model đã có trên máy sẽ được dùng chung, không tải hay chép lại.",
+    "builtIn": "Có sẵn",
+    "notInstalled": "Chưa cài",
+    "block": {
+      "format": "{{engine}} không đọc được định dạng của model này.",
+      "appleSilicon": "{{engine}} cần máy Mac chip Apple để chạy model này.",
+      "splashFamily": "Splash chỉ chạy các dòng model có bản nháp tăng tốc (Qwen3.6, Qwen3.8, Qwen4, Inkling, Flint…).",
+      "split": "Ollama không tải được model bị chia thành nhiều file."
+    },
+    "unsupported": "Không hỗ trợ",
+    "use": "Dùng",
+    "install": "Cài {{engine}}",
+    "addShared": "Thêm · 0 GB",
+    "addSharedTitle": "{{engine}} dùng chung bản đã có ở {{source}}: không tải về, không chép thêm.",
+    "downloadWith": "Tải về",
+    "downloadAndRun": "Tải & chạy",
+    "runShared": "Chạy · 0 GB",
+    "source": {
+      "jane": "Jane",
+      "huggingface": "cache Hugging Face",
+      "lmstudio": "LM Studio",
+      "ollama": "Ollama"
+    },
+    "added": "{{model}} đã sẵn sàng trong {{engine}}, dùng chung file có sẵn trên máy (không tốn thêm dung lượng).",
+    "addedSymbolic": "{{model}} đã sẵn sàng trong {{engine}}. Vì nằm ở ổ khác nên {{engine}} đọc file qua liên kết: đừng xoá file gốc.",
+    "copied": "{{model}} đã sẵn sàng trong {{engine}} (đã chép, {{size}}).",
+    "needsCopy": "Ollama để model ở ổ hoặc thư mục khác, nên cần một bản chép riêng của {{model}} ({{size}}).",
+    "copyAnyway": "Chép",
+    "downloadStarted": "Đang tải {{model}} bằng {{engine}}.",
+    "splashStarting": "Đang khởi động {{model}} bằng Splash. Lần đầu sẽ tải thêm bản nháp tăng tốc.",
+    "failed": "Không thêm được {{model}} vào {{engine}}",
+    "checking": "Đang kiểm tra…",
+    "otherEngines": "Chạy bằng engine khác",
+    "inEngine": "Có trong {{engine}}",
+    "noOtherEngine": "Không có engine nào khác trên máy chạy được model này."
   }
 }

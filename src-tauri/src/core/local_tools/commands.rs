@@ -101,14 +101,14 @@ impl Drop for InstallGuard {
     }
 }
 
-fn require_main_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+pub(super) fn require_main_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
     if window.label() != "main" {
         return Err("This action is only allowed from the main window".into());
     }
     Ok(())
 }
 
-fn home() -> Result<PathBuf, String> {
+pub(super) fn home() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| "Could not find the home folder".to_string())
 }
 
@@ -137,7 +137,7 @@ fn bundled_uv() -> Option<PathBuf> {
 /// PATH for installer shells: puts system directories and existing PATH first
 /// (so user-writable dirs can never hijack system binaries like `pkexec`,
 /// `curl`, `ditto`, or `open`), then appends user tool directories.
-fn installer_path(home: &Path) -> String {
+pub(super) fn installer_path(home: &Path) -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if cfg!(unix) {
         dirs.extend([
@@ -182,7 +182,7 @@ fn installer_path(home: &Path) -> String {
 /// Removes AppImage mount-injected runtime variables when running inside an
 /// AppImage so child Python/CLI tools (e.g. `uv`, `hf`, `ollama`) do not
 /// load libraries or stdlib from `/tmp/.mount_Jane_*`.
-fn strip_appimage_env(cmd: &mut Command) {
+pub(super) fn strip_appimage_env(cmd: &mut Command) {
     if std::env::var_os("APPIMAGE").is_some() {
         for var in [
             "PYTHONHOME",
@@ -730,9 +730,14 @@ pub async fn find_free_local_port<R: Runtime>(
 /// of reporting a start that never happened.
 #[tauri::command]
 pub async fn serve_splash_model<R: Runtime>(
+    app: AppHandle<R>,
     window: WebviewWindow<R>,
     model: String,
     port: Option<u16>,
+    // A GGUF file or MLX folder already on this machine, served in place
+    // (`--model-dir`); `model` then only names it (`owner/repo`).
+    model_dir: Option<String>,
+    mmproj_path: Option<String>,
 ) -> Result<(), String> {
     require_main_window(&window)?;
     let trimmed = model.trim();
@@ -743,8 +748,25 @@ pub async fn serve_splash_model<R: Runtime>(
     let path = locate(LocalTool::Splash, &home).ok_or(
         "The splash command-line tool is not installed (Splash.app alone cannot serve a model)",
     )?;
+    let jane_data = crate::core::app::commands::get_jan_data_folder_path(app);
+    let local: Vec<PathBuf> = model_dir.iter().chain(mmproj_path.iter()).map(PathBuf::from).collect();
+    if let Some(bad) = local
+        .iter()
+        .find(|p| !super::engines::source_allowed(&jane_data, p))
+    {
+        return Err(format!("{} is not a model Jane knows", bad.display()));
+    }
+    if mmproj_path.is_some() && model_dir.is_none() {
+        return Err("A vision projector needs a local model".into());
+    }
     let mut cmd = Command::new(&path);
     cmd.arg("serve").arg("--model").arg(trimmed);
+    if let Some(dir) = &model_dir {
+        cmd.arg("--model-dir").arg(dir);
+    }
+    if let Some(mmproj) = &mmproj_path {
+        cmd.arg("--mmproj").arg(mmproj);
+    }
     if let Some(p) = port {
         cmd.arg("--port").arg(p.to_string());
     }
@@ -1247,7 +1269,7 @@ fn remember_found(models: &[super::scan::FoundModel]) {
 }
 
 /// Whether every path is one the last scan found (canonical comparison).
-fn found_by_last_scan(paths: &[&Path]) -> bool {
+pub(super) fn found_by_last_scan(paths: &[&Path]) -> bool {
     let guard = LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner());
     let Some(found) = guard.as_ref() else { return false };
     paths
@@ -1284,7 +1306,7 @@ pub fn allow_found_model<R: Runtime>(
 /// `../../blobs`: a grant on the folder alone would not cover the files the
 /// engine reads through it. So a folder also grants the target of each file
 /// directly in it (nothing deeper, nothing outside the model's own files).
-fn grant_targets(path: &Path) -> Vec<PathBuf> {
+pub(super) fn grant_targets(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![path.to_path_buf()];
     // A split GGUF's later parts load through the first one.
     out.extend(super::scan::split_siblings(path).into_iter().filter(|p| p.is_file()));

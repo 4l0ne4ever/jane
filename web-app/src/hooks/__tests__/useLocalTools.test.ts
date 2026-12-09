@@ -79,7 +79,7 @@ describe('useLocalTools', () => {
       ports(8001)
       const result = await useLocalTools.getState().serveSplash('org/model')
       expect(invoke).toHaveBeenCalledWith('find_free_local_port', { preferred: 8001 })
-      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 8001 })
+      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 8001, modelDir: null, mmprojPath: null })
       expect(result).toEqual({ port: 8001, movedFrom: undefined })
       expect(setRuntimeBaseUrl).not.toHaveBeenCalled()
     })
@@ -90,7 +90,7 @@ describe('useLocalTools', () => {
       const result = await useLocalTools.getState().serveSplash('org/model', { onPortMoved })
       expect(onPortMoved).toHaveBeenCalledWith(8000, 8003)
       expect(setRuntimeBaseUrl).toHaveBeenCalledWith('splash', 'http://127.0.0.1:8003/v1')
-      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 8003 })
+      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 8003, modelDir: null, mmprojPath: null })
       expect(result).toEqual({ port: 8003, movedFrom: 8000 })
     })
 
@@ -118,11 +118,25 @@ describe('useLocalTools', () => {
       expect(setRuntimeBaseUrl).not.toHaveBeenCalled()
     })
 
+    it('serves a model already on this machine in place', async () => {
+      ports(8000)
+      await useLocalTools.getState().serveSplash('acme/M-GGUF', {
+        modelDir: '/models/M-Q4_K_M.gguf',
+        mmprojPath: '/models/mmproj-BF16.gguf',
+      })
+      expect(invoke).toHaveBeenCalledWith('serve_splash_model', {
+        model: 'acme/M-GGUF',
+        port: 8000,
+        modelDir: '/models/M-Q4_K_M.gguf',
+        mmprojPath: '/models/mmproj-BF16.gguf',
+      })
+    })
+
     it('uses an explicit port as given', async () => {
       ports(9999)
       await useLocalTools.getState().serveSplash('org/model', { port: 9001 })
       expect(invoke).not.toHaveBeenCalledWith('find_free_local_port', expect.anything())
-      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 9001 })
+      expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 9001, modelDir: null, mmprojPath: null })
     })
   })
 

@@ -47,6 +47,10 @@ export interface SplashServeOptions {
   /** Called as soon as Jane moves Splash's address, before Splash starts
    *  (which may still fail for another reason, e.g. an unknown model). */
   onPortMoved?: (from: number, to: number) => void
+  /** A GGUF file or MLX folder on this machine, served in place
+   *  (`--model-dir`); `model` then only names it (`owner/repo`). */
+  modelDir?: string
+  mmprojPath?: string | null
 }
 
 export interface ToolInstall {
@@ -212,7 +216,7 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     }
   },
 
-  serveSplash: async (model, { port, onPortMoved } = {}) => {
+  serveSplash: async (model, { port, onPortMoved, modelDir, mmprojPath } = {}) => {
     if (startingTools.has('splash')) return { port: port ?? null }
     startingTools.add('splash')
     try {
@@ -241,7 +245,12 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
           onPortMoved?.(movedFrom, free)
         }
       }
-      await invoke('serve_splash_model', { model, port: servePort })
+      await invoke('serve_splash_model', {
+        model,
+        port: servePort,
+        modelDir: modelDir ?? null,
+        mmprojPath: mmprojPath ?? null,
+      })
       await waitForRuntime('splash', 60_000)
       return { port: servePort, movedFrom }
     } finally {

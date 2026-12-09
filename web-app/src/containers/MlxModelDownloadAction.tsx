@@ -8,6 +8,7 @@ import { useServiceHub } from '@/hooks/useServiceHub'
 import { useTranslation } from '@/i18n'
 import { CatalogModel } from '@/services/models/types'
 import { cn } from '@/lib/utils'
+import { mlxJaneModelId } from '@/lib/hubModel'
 import { DownloadEvent, EngineManager, events } from '@janhq/core'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -32,7 +33,7 @@ export const MlxModelDownloadAction = memo(({ model }: { model: CatalogModel }) 
   // Construct the model ID - use just the sanitized model name if developer is same as org
   // e.g., "mlx-community/Qwen3-VL-2B-Thinking-4bit" -> "Qwen3-VL-2B-Thinking-4bit"
   const modelName = model.model_name.split('/').pop() ?? model.model_name
-  const modelId = sanitizeModelId(modelName)
+  const modelId = mlxJaneModelId(model.model_name)
 
   const downloadProcesses = useMemo(
     () =>
@@ -203,8 +204,3 @@ export const MlxModelDownloadAction = memo(({ model }: { model: CatalogModel }) 
     </div>
   )
 })
-
-// Helper function to sanitize model ID
-function sanitizeModelId(id: string): string {
-  return id.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9\-_./]/g, '')
-}

@@ -28,3 +28,29 @@ export function hubModelBytes(model: CatalogModel): number | null {
   const quant = selectDefaultQuant(model.quants, DEFAULT_MODEL_QUANTIZATIONS)
   return parseFileSize(quant?.file_size)
 }
+
+/**
+ * The id Jane's MLX engine keeps a downloaded MLX repository under: its name
+ * without the owner, spaces turned to dashes and odd characters dropped.
+ */
+export function mlxJaneModelId(repoName: string): string {
+  const name = repoName.split('/').pop() ?? repoName
+  return name.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9\-_./]/g, '')
+}
+
+/** A Hub download URL's file path in its repository (`…/resolve/<rev>/<path>`). */
+export function repoFilePath(url: string): string | undefined {
+  const m = /\/resolve\/[^/]+\/(.+?)(?:\?.*)?$/.exec(url)
+  return m ? decodeURIComponent(m[1]) : undefined
+}
+
+/**
+ * The model's Hugging Face repository (`owner/repo`). The curated catalog
+ * names some models without their owner; their download URLs still carry it.
+ */
+export function hubRepoId(model: Pick<CatalogModel, 'model_name' | 'quants' | 'safetensors_files'>): string {
+  if (model.model_name.includes('/')) return model.model_name
+  const url = model.quants?.[0]?.path ?? model.safetensors_files?.[0]?.path
+  const m = url ? /huggingface\.co\/([^/]+\/[^/]+)\/resolve\//.exec(url) : null
+  return m ? m[1] : model.model_name
+}

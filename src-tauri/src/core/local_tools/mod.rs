@@ -16,6 +16,7 @@
 //! so it works on a Mac without Xcode tools and on Windows without Python.
 
 pub mod commands;
+pub mod engines;
 pub mod scan;
 
 use serde::{Deserialize, Serialize};

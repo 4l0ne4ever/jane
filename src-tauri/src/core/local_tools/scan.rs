@@ -671,13 +671,24 @@ fn upstream_jan_data_folder(app_dir: &Path) -> PathBuf {
 }
 
 /// Folders other apps keep models in, by source, plus how deep to look.
-fn known_roots(home: &Path, lmstudio_models: PathBuf) -> Vec<(PathBuf, usize, FoundSource)> {
-    let mut roots = Vec::new();
-    let hf_hub = std::env::var_os("HF_HUB_CACHE")
+/// The Hugging Face hub cache (`HF_HUB_CACHE`, `$HF_HOME/hub`, or the default).
+pub(crate) fn hf_hub_root(home: &Path) -> PathBuf {
+    std::env::var_os("HF_HUB_CACHE")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")))
-        .unwrap_or_else(|| home.join(".cache").join("huggingface").join("hub"));
-    roots.push((hf_hub, 6, FoundSource::Huggingface));
+        .unwrap_or_else(|| home.join(".cache").join("huggingface").join("hub"))
+}
+
+/// Ollama's models folder (`OLLAMA_MODELS` or `~/.ollama/models`).
+pub(crate) fn ollama_models_root(home: &Path) -> PathBuf {
+    std::env::var_os("OLLAMA_MODELS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".ollama").join("models"))
+}
+
+fn known_roots(home: &Path, lmstudio_models: PathBuf) -> Vec<(PathBuf, usize, FoundSource)> {
+    let mut roots = Vec::new();
+    roots.push((hf_hub_root(home), 6, FoundSource::Huggingface));
     roots.push((lmstudio_models, 5, FoundSource::Lmstudio));
     for base in [crate::core::app::paths::data_dir(), dirs::data_local_dir()]
         .into_iter()
@@ -718,10 +729,7 @@ pub fn scan_machine(home: &Path, jane_data: &Path, extra_dirs: &[PathBuf]) -> (V
     if let Some(app_dir) = crate::core::app::paths::data_dir().map(|d| d.join("Jan")) {
         scanner.scan_jan_data(&upstream_jan_data_folder(&app_dir));
     }
-    let ollama_root = std::env::var_os("OLLAMA_MODELS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".ollama").join("models"));
-    scanner.scan_ollama(&ollama_root);
+    scanner.scan_ollama(&ollama_models_root(home));
     for dir in extra_dirs {
         scanner.scan_tree(dir, 8, FoundSource::Folder);
     }

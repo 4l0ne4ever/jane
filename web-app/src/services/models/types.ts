@@ -11,6 +11,10 @@ export interface ModelQuant {
   model_id: string
   path: string
   file_size: string
+  /** Exact size, when the Hub listed it (repository lookups). */
+  size_bytes?: number
+  /** The file's SHA-256, when the Hub listed it: finds it among Ollama's blobs. */
+  sha256?: string
 }
 
 export interface MMProjModel {

@@ -114,6 +114,13 @@ function syncProviderModels(id: LocalRuntimeId, models: LocalRuntimeModel[]) {
   if (!same) store.updateProvider(id, { models: next })
 }
 
+/** A download job's progress in percent (100 once done without a size). */
+export function jobPercent(job: DownloadJob): number {
+  const p = job.progress
+  if (!p || !p.totalBytes) return job.state === 'done' ? 100 : 0
+  return Math.min(100, (p.completedBytes / p.totalBytes) * 100)
+}
+
 /** How long a finished or cancelled download stays listed. */
 const FINISHED_JOB_MS = 2500
 

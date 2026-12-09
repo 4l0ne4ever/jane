@@ -174,6 +174,8 @@ export class DefaultModelsService implements ModelsService {
         model_id: `${repo.author}/${sanitizeModelId(modelId)}`,
         path: `https://huggingface.co/${repo.modelId}/resolve/main/${file.rfilename}`,
         file_size: formatFileSize(file.size),
+        size_bytes: file.lfs?.size ?? file.size,
+        sha256: file.lfs?.sha256,
       }
     })
 
