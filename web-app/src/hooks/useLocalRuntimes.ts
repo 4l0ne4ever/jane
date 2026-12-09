@@ -66,6 +66,23 @@ export function runtimeHost(id: LocalRuntimeId) {
   return hostFromBaseUrl(provider?.base_url, id)
 }
 
+/**
+ * Points Jane's provider for a runtime at another address. The address lives
+ * twice (`base_url`, which requests use, and the Base URL setting the
+ * provider page shows); both move together.
+ */
+export function setRuntimeBaseUrl(id: LocalRuntimeId, baseUrl: string) {
+  const store = useModelProvider.getState()
+  const provider = store.getProviderByName(id)
+  if (!provider) return
+  const settings = provider.settings?.map((s) =>
+    s.key === 'base-url'
+      ? { ...s, controller_props: { ...s.controller_props, value: baseUrl } }
+      : s
+  )
+  store.updateProvider(id, { base_url: baseUrl, ...(settings ? { settings } : {}) })
+}
+
 /** Mirror what the runtime has on disk into its provider's model list. */
 function syncProviderModels(id: LocalRuntimeId, models: LocalRuntimeModel[]) {
   const store = useModelProvider.getState()

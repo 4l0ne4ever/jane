@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
-import { localRuntimePort } from '@/lib/localRuntimes'
+import { runtimeHost, setRuntimeBaseUrl, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { useModelProvider } from '@/hooks/useModelProvider'
+import { baseUrlWithPort, localRuntimePort } from '@/lib/localRuntimes'
 
 /** Tools Jane can detect and install; mirrors `core::local_tools::LocalTool`. */
 export type LocalToolId = 'ollama' | 'lmstudio' | 'splash' | 'hf'
@@ -26,6 +27,28 @@ export class RuntimeStillRunningError extends Error {
   }
 }
 
+/** A Splash already answers on its address; Jane does not start a second one. */
+export class SplashAlreadyServingError extends Error {
+  constructor(readonly port: number) {
+    super(`Splash is already serving a model on port ${port}`)
+    this.name = 'SplashAlreadyServingError'
+  }
+}
+
+/** Where `serveSplash` started Splash, and the port it left when that was taken. */
+export interface SplashServeResult {
+  port: number | null
+  movedFrom?: number
+}
+
+export interface SplashServeOptions {
+  /** Serve on this port as given, without checking or moving it. */
+  port?: number
+  /** Called as soon as Jane moves Splash's address, before Splash starts
+   *  (which may still fail for another reason, e.g. an unknown model). */
+  onPortMoved?: (from: number, to: number) => void
+}
+
 export interface ToolInstall {
   state: 'installing' | 'done' | 'error'
   /** Last lines of installer output, newest last. */
@@ -44,7 +67,7 @@ interface LocalToolsState {
   install: (id: LocalToolId) => Promise<void>
   start: (id: Exclude<LocalToolId, 'hf'>) => Promise<void>
   stop: (id: Exclude<LocalToolId, 'hf'>) => Promise<void>
-  serveSplash: (model: string, port?: number) => Promise<void>
+  serveSplash: (model: string, options?: SplashServeOptions) => Promise<SplashServeResult>
 }
 
 const LOG_LINES = 6
@@ -189,12 +212,38 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     }
   },
 
-  serveSplash: async (model, port) => {
-    if (startingTools.has('splash')) return
+  serveSplash: async (model, { port, onPortMoved } = {}) => {
+    if (startingTools.has('splash')) return { port: port ?? null }
     startingTools.add('splash')
     try {
-      await invoke('serve_splash_model', { model, port: port ?? null })
+      // `splash serve` binds 8000 unless told; serve where Jane's Splash
+      // provider looks for it.
+      let servePort = port ?? localRuntimePort(runtimeHost('splash'))
+      let movedFrom: number | undefined
+      if (port === undefined && servePort !== null) {
+        // A Splash already on that address: starting another would hold a
+        // second model's weights in memory. The user stops it first.
+        await useLocalRuntimes.getState().refresh('splash')
+        if (useLocalRuntimes.getState().runtimes.splash.running) {
+          throw new SplashAlreadyServingError(servePort)
+        }
+        // Something else (often a Docker container: 8000 is also the port of
+        // Django, uvicorn and vLLM) holds it: move Jane's Splash address to
+        // the next free port, so the chat requests follow the server.
+        const free = await invoke<number>('find_free_local_port', { preferred: servePort })
+        if (free !== servePort) {
+          const baseUrl =
+            useModelProvider.getState().getProviderByName('splash')?.base_url ??
+            `${runtimeHost('splash')}/v1`
+          setRuntimeBaseUrl('splash', baseUrlWithPort(baseUrl, free))
+          movedFrom = servePort
+          servePort = free
+          onPortMoved?.(movedFrom, free)
+        }
+      }
+      await invoke('serve_splash_model', { model, port: servePort })
       await waitForRuntime('splash', 60_000)
+      return { port: servePort, movedFrom }
     } finally {
       startingTools.delete('splash')
     }

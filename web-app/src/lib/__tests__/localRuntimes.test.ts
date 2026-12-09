@@ -4,6 +4,7 @@ const fetchTauri = vi.fn()
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: (...a: unknown[]) => fetchTauri(...a) }))
 
 import {
+  baseUrlWithPort,
   downloadLmStudioModel,
   hfPullName,
   hostFromBaseUrl,
@@ -256,6 +257,15 @@ describe('fetchOllamaArch', () => {
     const { fetchOllamaArch } = await import('../localRuntimes')
     fetchTauri.mockRejectedValue(new Error('refused'))
     expect(await fetchOllamaArch('x')).toBeNull()
+  })
+})
+
+describe('baseUrlWithPort', () => {
+  it('swaps the port and keeps the rest of the address as written', () => {
+    expect(baseUrlWithPort('http://127.0.0.1:8000/v1', 8001)).toBe('http://127.0.0.1:8001/v1')
+    expect(baseUrlWithPort('http://localhost:8000', 8002)).toBe('http://localhost:8002')
+    expect(baseUrlWithPort('http://localhost:8000/', 8002)).toBe('http://localhost:8002/')
+    expect(baseUrlWithPort('http://127.0.0.1/v1', 8003)).toBe('http://127.0.0.1:8003/v1')
   })
 })
 

@@ -117,6 +117,15 @@ export function localRuntimePort(host: string): number | null {
   }
 }
 
+/** `baseUrl` with its port replaced, path kept (`http://h:8000/v1` -> `http://h:8001/v1`). */
+export function baseUrlWithPort(baseUrl: string, port: number): string {
+  const url = new URL(baseUrl)
+  url.port = String(port)
+  const text = url.toString()
+  // URL adds a slash to a bare origin; keep the address as the user wrote it.
+  return baseUrl.endsWith('/') ? text : text.replace(/\/$/, '')
+}
+
 // Ollama rejects browser origins it does not know; tauri:// is on its default
 // allow list, so name it explicitly the way the provider path already does.
 const LOCAL_HEADERS = { Origin: 'tauri://localhost' }

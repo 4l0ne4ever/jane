@@ -12,7 +12,11 @@ import { DeviceFitBadge } from '@/containers/DeviceFitBadge'
 import { Input } from '@/components/ui/input'
 import { LocalToolsPanel } from '@/containers/LocalToolsPanel'
 import { OllamaModelCombobox } from '@/containers/OllamaModelCombobox'
-import { RuntimeStillRunningError, useLocalTools } from '@/hooks/useLocalTools'
+import {
+  RuntimeStillRunningError,
+  SplashAlreadyServingError,
+  useLocalTools,
+} from '@/hooks/useLocalTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useHardware } from '@/hooks/useHardware'
 import { isAppleSilicon } from '@/lib/modelCompatibility'
@@ -292,11 +296,20 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
     if (!trimmed) return
     setStarting(true)
     try {
-      await serveSplash(trimmed)
+      await serveSplash(trimmed, {
+        onPortMoved: (from, to) => toast.info(t('jane:runtimes.splashPortMoved', { from, to })),
+      })
       toast.success(t('jane:runtimes.splashStarted', { model: trimmed }))
       setSplashModel('')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+      if (error instanceof SplashAlreadyServingError) {
+        toast.error(t('jane:runtimes.splashAlreadyServing', { port: error.port }))
+        return
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      // The port was taken between Jane's check and Splash's bind.
+      const busy = /cannot bind [^\s:]+:(\d+)[^\n]*address already in use/i.exec(message)
+      toast.error(busy ? t('jane:runtimes.splashPortInUse', { port: busy[1] }) : message)
     } finally {
       setStarting(false)
     }

@@ -497,6 +497,7 @@ pub fn run() {
         core::local_tools::commands::start_local_tool,
         core::local_tools::commands::stop_local_tool,
         core::local_tools::commands::serve_splash_model,
+        core::local_tools::commands::find_free_local_port,
         core::local_tools::commands::unload_lmstudio_model,
         core::local_tools::commands::delete_lmstudio_model,
         core::local_tools::commands::scan_local_models,

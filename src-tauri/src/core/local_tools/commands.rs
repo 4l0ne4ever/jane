@@ -679,6 +679,50 @@ pub async fn start_local_tool<R: Runtime>(
     Ok(())
 }
 
+/// How far past the preferred port [`find_free_local_port`] looks.
+const FREE_PORT_SPAN: u16 = 100;
+
+/// Whether a local server could listen on `127.0.0.1:port`: nothing answers
+/// there and the address binds. The connect catches a listener that binding
+/// alone can miss (one on the wildcard address, which `SO_REUSEADDR` lets a
+/// specific bind sit beside, and which `splash serve`'s own check refuses).
+fn local_port_free(port: u16) -> bool {
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(addr).is_ok()
+}
+
+/// `preferred`, or the first port after it (within [`FREE_PORT_SPAN`]) that
+/// `free` accepts.
+fn first_free_port(preferred: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
+    (0..=FREE_PORT_SPAN)
+        .filter_map(|i| preferred.checked_add(i))
+        .find(|&p| p != 0 && free(p))
+}
+
+/// The port a local runtime can be started on: `preferred` when nothing holds
+/// it, else the next free one. Splash binds 8000 by default, a port Django,
+/// uvicorn, vLLM and many Docker stacks also use.
+#[tauri::command]
+pub async fn find_free_local_port<R: Runtime>(
+    window: WebviewWindow<R>,
+    preferred: u16,
+) -> Result<u16, String> {
+    require_main_window(&window)?;
+    tokio::task::spawn_blocking(move || first_free_port(preferred, local_port_free))
+        .await
+        .map_err(|e| format!("Could not check ports: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "No free port between {preferred} and {}",
+                preferred.saturating_add(FREE_PORT_SPAN)
+            )
+        })
+}
+
 /// Starts `splash serve --model <model> [--port <port>]` in the background.
 ///
 /// Fails (with Splash's own last error line) when `splash serve` exits within
@@ -709,7 +753,10 @@ pub async fn serve_splash_model<R: Runtime>(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    log::info!("local tools: starting splash serve for {trimmed}");
+    match port {
+        Some(p) => log::info!("local tools: starting splash serve for {trimmed} on port {p}"),
+        None => log::info!("local tools: starting splash serve for {trimmed}"),
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Could not start splash serve: {e}"))?;
@@ -1377,6 +1424,29 @@ pub async fn delete_lmstudio_model<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn keeps_the_preferred_port_when_it_is_free() {
+        assert_eq!(first_free_port(8000, |_| true), Some(8000));
+    }
+
+    #[test]
+    fn moves_past_ports_another_app_holds() {
+        assert_eq!(first_free_port(8000, |p| p > 8002), Some(8003));
+        assert_eq!(first_free_port(8000, |_| false), None);
+        // Never wraps past the last port or offers port 0.
+        assert_eq!(first_free_port(u16::MAX - 1, |p| p == 0), None);
+        assert_eq!(first_free_port(u16::MAX, |_| true), Some(u16::MAX));
+    }
+
+    #[test]
+    fn a_listening_port_is_not_free() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!local_port_free(port));
+        drop(listener);
+        assert!(local_port_free(port));
+    }
 
     #[test]
     fn lmstudio_starts_on_the_port_jane_uses() {
