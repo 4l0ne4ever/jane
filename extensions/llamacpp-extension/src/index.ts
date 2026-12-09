@@ -2148,7 +2148,9 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
    ).size
   }
 
-  if (!resolvedName) {
+  if (opts.name?.trim()) {
+   resolvedName = opts.name.trim()
+  } else if (!resolvedName) {
    resolvedName = fileName(opts.modelPath).replace(/\.gguf$/i, '') || modelId
   }
 

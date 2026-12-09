@@ -551,6 +551,10 @@ async fn run_install<R: Runtime>(app: &AppHandle<R>, tool: LocalTool) -> Result<
 pub async fn start_local_tool<R: Runtime>(
     window: WebviewWindow<R>,
     tool: LocalTool,
+    // The port Jane's provider for this runtime talks to. LM Studio otherwise
+    // reuses the port its server last ran on, which need not be the one Jane
+    // probes, so the server would run while Jane shows it stopped.
+    port: Option<u16>,
 ) -> Result<(), String> {
     require_main_window(&window)?;
     let home = home()?;
@@ -638,7 +642,7 @@ pub async fn start_local_tool<R: Runtime>(
         LocalTool::Lmstudio => {
             // `server start` boots the daemon first when it is not up.
             let mut cmd = Command::new(path.expect("checked above"));
-            cmd.args(["server", "start"]);
+            cmd.args(lmstudio_start_args(port));
             cmd
         }
     };
@@ -1114,7 +1118,7 @@ pub async fn unload_lmstudio_model<R: Runtime>(
 }
 
 /// LM Studio's model folder: `downloadsFolder` from its settings, else the default.
-fn lmstudio_models_root(home: &Path) -> PathBuf {
+pub(crate) fn lmstudio_models_root(home: &Path) -> PathBuf {
     let lm_home = lmstudio_home(home);
     std::fs::read_to_string(lm_home.join("settings.json"))
         .ok()
@@ -1128,6 +1132,103 @@ fn lmstudio_models_root(home: &Path) -> PathBuf {
         })
         .filter(|p| p.is_absolute() && p.parent().is_some() && p != home)
         .unwrap_or_else(|| lm_home.join("models"))
+}
+
+/// `lms` arguments that start the server, on `port` when Jane names one.
+fn lmstudio_start_args(port: Option<u16>) -> Vec<String> {
+    let mut args = vec!["server".to_string(), "start".to_string()];
+    if let Some(port) = port.filter(|p| *p > 0) {
+        args.extend(["--port".to_string(), port.to_string()]);
+    }
+    args
+}
+
+/// What `scan_local_models` found, and whether it stopped early.
+#[derive(Serialize)]
+pub struct LocalModelScan {
+    pub models: Vec<super::scan::FoundModel>,
+    /// The scan hit its time/entry budget; some folders were not searched.
+    pub truncated: bool,
+}
+
+/// Lists models already on this machine (other apps' folders, the Hugging
+/// Face cache, the user's folders, plus any `extra_dirs` the user picked), so
+/// they can be added to Jane without downloading them again.
+#[tauri::command]
+pub async fn scan_local_models<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    extra_dirs: Option<Vec<String>>,
+) -> Result<LocalModelScan, String> {
+    require_main_window(&window)?;
+    let home = home()?;
+    let jane_data = crate::core::app::commands::get_jan_data_folder_path(app);
+    let extra: Vec<PathBuf> = extra_dirs
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .collect();
+    let started = std::time::Instant::now();
+    let (models, truncated) = tokio::task::spawn_blocking(move || {
+        super::scan::scan_machine(&home, &jane_data, &extra)
+    })
+    .await
+    .map_err(|e| format!("Model scan failed: {e}"))?;
+    log::info!(
+        "local tools: model scan found {} models in {:?}{}",
+        models.len(),
+        started.elapsed(),
+        if truncated { " (stopped early)" } else { "" }
+    );
+    remember_found(&models);
+    Ok(LocalModelScan { models, truncated })
+}
+
+/// Canonical model files/folders (and projectors) the last scan reported.
+/// Only these may be granted by `allow_found_model`.
+static LAST_SCAN: std::sync::Mutex<Option<std::collections::HashSet<PathBuf>>> =
+    std::sync::Mutex::new(None);
+
+fn remember_found(models: &[super::scan::FoundModel]) {
+    let set = models
+        .iter()
+        .flat_map(|m| std::iter::once(&m.path).chain(m.mmproj_path.as_ref()))
+        .filter_map(|p| Path::new(p).canonicalize().ok())
+        .collect();
+    *LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner()) = Some(set);
+}
+
+/// Whether every path is one the last scan found (canonical comparison).
+fn found_by_last_scan(paths: &[&Path]) -> bool {
+    let guard = LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(found) = guard.as_ref() else { return false };
+    paths
+        .iter()
+        .all(|p| p.canonicalize().is_ok_and(|c| found.contains(&c)))
+}
+
+/// Lets the app read a model the scan found, as if the user had picked it in
+/// a file dialog, so it can be imported in place. The read-only file commands
+/// refuse paths outside the data folder the user never handed to Jane; a
+/// scanned model was shown to the user and chosen by them, and Rust (not the
+/// web view) knows what the scan found, so nothing else can be granted here.
+#[tauri::command]
+pub fn allow_found_model<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    path: String,
+    mmproj_path: Option<String>,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    let mut paths = vec![PathBuf::from(&path)];
+    paths.extend(mmproj_path.map(PathBuf::from));
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    if !found_by_last_scan(&refs) {
+        return Err(format!("{path} was not found by the last model scan"));
+    }
+    crate::core::filesystem::grants::record_picks(&app, &paths);
+    Ok(())
 }
 
 /// Validates a model key coming from the frontend before passing it to `lms`.
@@ -1249,6 +1350,43 @@ pub async fn delete_lmstudio_model<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn lmstudio_starts_on_the_port_jane_uses() {
+        assert_eq!(lmstudio_start_args(None), vec!["server", "start"]);
+        assert_eq!(lmstudio_start_args(Some(0)), vec!["server", "start"]);
+        assert_eq!(
+            lmstudio_start_args(Some(1234)),
+            vec!["server", "start", "--port", "1234"]
+        );
+    }
+
+    #[test]
+    fn only_paths_from_the_last_scan_can_be_granted() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        let other = dir.path().join("secret.txt");
+        std::fs::write(&model, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        remember_found(&[crate::core::local_tools::scan::FoundModel {
+            format: crate::core::local_tools::scan::FoundFormat::Gguf,
+            source: crate::core::local_tools::scan::FoundSource::Folder,
+            name: "m".into(),
+            path: model.to_string_lossy().into_owned(),
+            mmproj_path: None,
+            size_bytes: 1,
+            already_imported: false,
+        }]);
+        assert!(found_by_last_scan(&[&model]));
+        // Through a `..` detour it is the same file.
+        let detour = dir.path().join("sub/../m.gguf");
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        assert!(found_by_last_scan(&[&detour]));
+        assert!(!found_by_last_scan(&[&other]));
+        assert!(!found_by_last_scan(&[&model, &other]));
+        assert!(!found_by_last_scan(&[Path::new("/etc/passwd")]));
+    }
+
     use super::*;
 
     #[test]

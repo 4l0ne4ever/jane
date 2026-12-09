@@ -301,6 +301,43 @@
     "confirmShared": "It is removed from {{app}} too, so apps that use it there lose it.",
     "confirmDelete": "Delete",
     "deleted": "Deleted {{name}}, freed {{size}}",
-    "deleteFailed": "Could not delete {{name}}"
+    "deleteFailed": "Could not delete {{name}}",
+    "confirmBodyLinked": "Jane only stops listing it: the file stays where it is and no space is freed.",
+    "linked": "linked file",
+    "linkedHint": "Jane uses this file where it is; removing it from Jane keeps the file.",
+    "removedLinked": "Removed {{name}} from Jane; the file stays where it was"
+  },
+  "scan": {
+    "title": "Models already on this computer",
+    "desc": "Models other apps or you downloaded (Hugging Face, LM Studio, Jan, Ollama, GPT4All, your folders). Add them to Jane without downloading again.",
+    "protectedHint": "Desktop, Documents and Downloads are searched only when you choose them, so macOS does not ask for access.",
+    "pickFolder": "Choose folder…",
+    "rescan": "Scan again",
+    "scanning": "Looking for models on this computer…",
+    "none": "No other models found on this computer.",
+    "allAdded_one": "The {{count}} model found is already in Jane.",
+    "allAdded_other": "All {{count}} models found are already in Jane.",
+    "alreadyHave_one": "{{count}} more is already in Jane.",
+    "alreadyHave_other": "{{count}} more are already in Jane.",
+    "inPlace": "Jane uses the files where they are: nothing is copied, and removing a model from Jane keeps the file.",
+    "add_one": "Add {{count}} model",
+    "add_other": "Add {{count}} models",
+    "adding": "Adding {{done}}/{{total}}…",
+    "added_one": "Added {{count}} model to Jane.",
+    "added_other": "Added {{count}} models to Jane.",
+    "addFailed_one": "{{count}} model could not be added",
+    "addFailed_other": "{{count}} models could not be added",
+    "vision": "vision",
+    "mlxNeedsAppleSilicon": "MLX needs Apple Silicon",
+    "truncated": "The scan stopped early on a very large disk; choose a folder to search it fully.",
+    "source": {
+      "huggingface": "Hugging Face cache",
+      "lmstudio": "LM Studio",
+      "jan": "Jan",
+      "ollama": "Ollama",
+      "gpt4all": "GPT4All",
+      "folder": "Folder"
+    },
+    "selectAll": "Select all ({{count}})"
   }
 }

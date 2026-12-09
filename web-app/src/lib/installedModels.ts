@@ -21,12 +21,19 @@ export interface InstalledModel {
   detail?: string
   /** Loaded in memory right now. */
   loaded?: boolean
+  /** Jane only references this file/folder where it lies (an imported or
+   *  scanned model); removing it from Jane leaves the file on disk. */
+  linked?: boolean
 }
 
 /** Models Jane's built-in engines have on disk, with their sizes. */
 export async function listBuiltInModels(engine: 'llamacpp' | 'mlx'): Promise<InstalledModel[]> {
   const ext = EngineManager.instance().get(engine) as
-    | { list: () => Promise<{ id: string; name?: string; sizeBytes?: number; embedding?: boolean }[]> }
+    | {
+        list: () => Promise<
+          { id: string; name?: string; sizeBytes?: number; embedding?: boolean; imported?: boolean }[]
+        >
+      }
     | undefined
   if (!ext) return []
   const list = (await ext.list()) ?? []
@@ -37,6 +44,7 @@ export async function listBuiltInModels(engine: 'llamacpp' | 'mlx'): Promise<Ins
     name: m.name || m.id,
     sizeBytes: m.sizeBytes || null,
     embedding: Boolean(m.embedding),
+    linked: Boolean(m.imported),
   }))
 }
 

@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
-import packageJson from './package.json'
+import tauriConf from '../src-tauri/tauri.conf.json'
 const host = process.env.TAURI_DEV_HOST
 
 // https://vite.dev/config/
@@ -71,7 +71,10 @@ export default defineConfig(({ mode }) => {
       ),
       PLATFORM: JSON.stringify(process.env.TAURI_ENV_PLATFORM),
 
-      VERSION: JSON.stringify(packageJson.version),
+      // The app's version lives in tauri.conf.json (CI keeps it equal to
+      // Cargo.toml); web-app/package.json only gets it in release builds, so
+      // a local build showed a stale version in Settings.
+      VERSION: JSON.stringify(tauriConf.version),
 
       POSTHOG_KEY: JSON.stringify(''),
       POSTHOG_HOST: JSON.stringify(''),

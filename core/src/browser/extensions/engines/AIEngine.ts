@@ -224,6 +224,9 @@ export type SpecDraftKind = 'mtp' | 'eagle3' | 'dflash' | 'dspark'
 // 7. /import
 export interface ImportOptions {
   modelPath: string
+  /** Display name. Without it the engine names the model from its metadata
+   *  or file name. */
+  name?: string
   mmprojPath?: string
   modelSha256?: string
   modelSize?: number

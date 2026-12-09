@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { localRuntimePort } from '@/lib/localRuntimes'
 
 /** Tools Jane can detect and install; mirrors `core::local_tools::LocalTool`. */
 export type LocalToolId = 'ollama' | 'lmstudio' | 'splash' | 'hf'
@@ -159,7 +160,10 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     if (startingTools.has(id)) return
     startingTools.add(id)
     try {
-      await invoke('start_local_tool', { tool: id })
+      // LM Studio starts on the port its server last used unless told; start
+      // it where Jane's provider looks for it.
+      const port = id === 'lmstudio' ? localRuntimePort(runtimeHost('lmstudio')) : null
+      await invoke('start_local_tool', { tool: id, port })
       await waitForRuntime(id, 20_000)
     } finally {
       startingTools.delete(id)

@@ -125,6 +125,11 @@ function LocalAPIServerContent() {
 
   const { serverStatus, setServerStatus } = useAppState()
   const [showApiKeyError, setShowApiKeyError] = useState(false)
+  // The key is only required off loopback: drop the error once LAN access is
+  // turned off again or a key is entered.
+  useEffect(() => {
+    if (serverHost === '127.0.0.1' || apiKey?.toString().trim()) setShowApiKeyError(false)
+  }, [serverHost, apiKey])
   const setActiveModels = useAppState((state) => state.setActiveModels)
 
   useEffect(() => {

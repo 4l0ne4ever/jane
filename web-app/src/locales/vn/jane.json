@@ -301,6 +301,43 @@
     "confirmShared": "Model cũng bị xoá khỏi {{app}}, nên app nào dùng nó ở đó cũng mất.",
     "confirmDelete": "Xoá",
     "deleted": "Đã xoá {{name}}, giải phóng {{size}}",
-    "deleteFailed": "Không xoá được {{name}}"
+    "deleteFailed": "Không xoá được {{name}}",
+    "confirmBodyLinked": "Jane chỉ gỡ khỏi danh sách: file vẫn nằm nguyên chỗ cũ, không giải phóng dung lượng.",
+    "linked": "file liên kết",
+    "linkedHint": "Jane dùng file này tại chỗ; gỡ khỏi Jane vẫn giữ nguyên file.",
+    "removedLinked": "Đã gỡ {{name}} khỏi Jane; file vẫn nằm nguyên chỗ cũ"
+  },
+  "scan": {
+    "title": "Model có sẵn trên máy",
+    "desc": "Model do app khác hoặc bạn đã tải (Hugging Face, LM Studio, Jan, Ollama, GPT4All, thư mục của bạn). Thêm vào Jane mà không cần tải lại.",
+    "protectedHint": "Desktop, Documents và Downloads chỉ được quét khi bạn chọn, để macOS không phải hỏi quyền truy cập.",
+    "pickFolder": "Chọn thư mục…",
+    "rescan": "Quét lại",
+    "scanning": "Đang tìm model trên máy…",
+    "none": "Không tìm thấy model nào khác trên máy.",
+    "allAdded_one": "{{count}} model tìm thấy đã có trong Jane.",
+    "allAdded_other": "Cả {{count}} model tìm thấy đều đã có trong Jane.",
+    "alreadyHave_one": "Còn {{count}} model đã có trong Jane.",
+    "alreadyHave_other": "Còn {{count}} model đã có trong Jane.",
+    "inPlace": "Jane dùng file ngay tại chỗ: không sao chép, và gỡ model khỏi Jane vẫn giữ nguyên file.",
+    "add_one": "Thêm {{count}} model",
+    "add_other": "Thêm {{count}} model",
+    "adding": "Đang thêm {{done}}/{{total}}…",
+    "added_one": "Đã thêm {{count}} model vào Jane.",
+    "added_other": "Đã thêm {{count}} model vào Jane.",
+    "addFailed_one": "Không thêm được {{count}} model",
+    "addFailed_other": "Không thêm được {{count}} model",
+    "vision": "nhìn ảnh",
+    "mlxNeedsAppleSilicon": "MLX cần chip Apple Silicon",
+    "truncated": "Quét dừng sớm vì ổ đĩa quá lớn; hãy chọn thư mục để quét kỹ.",
+    "source": {
+      "huggingface": "Cache Hugging Face",
+      "lmstudio": "LM Studio",
+      "jan": "Jan",
+      "ollama": "Ollama",
+      "gpt4all": "GPT4All",
+      "folder": "Thư mục"
+    },
+    "selectAll": "Chọn tất cả ({{count}})"
   }
 }

@@ -499,6 +499,8 @@ pub fn run() {
         core::local_tools::commands::serve_splash_model,
         core::local_tools::commands::unload_lmstudio_model,
         core::local_tools::commands::delete_lmstudio_model,
+        core::local_tools::commands::scan_local_models,
+        core::local_tools::commands::allow_found_model,
         // Custom updater commands (desktop only)
         core::updater::commands::check_for_app_updates,
         core::updater::commands::is_update_available,

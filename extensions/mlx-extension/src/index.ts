@@ -319,6 +319,9 @@ export default class mlx_extension extends AIEngine {
         port: 0,
         sizeBytes: modelConfig.size_bytes ?? 0,
         embedding: modelConfig.embedding ?? false,
+        // A folder imported where it is (absolute path): deleting the model
+        // removes Jane's entry only, never that folder.
+        imported: isAbsoluteModelPath(modelConfig.model_path),
         capabilities: capabilities.length > 0 ? capabilities : undefined,
       } as modelInfo)
     }
@@ -824,9 +827,8 @@ export default class mlx_extension extends AIEngine {
         throw new Error(`Folder not found: ${sourcePath}`)
       }
 
-      // Get folder size
-      const stat = await fs.fileStat(sourcePath)
-      const size_bytes = stat.size
+      // The weights' size: a folder's own stat size is not its contents'.
+      const size_bytes = await this.folderWeightsSize(sourcePath)
 
       // Detect capabilities by checking model folder
       const isVision = await this.isVisionSupported(sourcePath)
@@ -838,7 +840,7 @@ export default class mlx_extension extends AIEngine {
       // Create model.yml with absolute folder path
       const modelConfig: any = {
         model_path: sourcePath,
-        name: modelId,
+        name: opts.name?.trim() || modelId,
         size_bytes,
       }
 
@@ -869,6 +871,23 @@ export default class mlx_extension extends AIEngine {
         size_bytes,
         capabilities: capabilities,
       })
+    }
+  }
+
+  /** Total size of the `.safetensors` files directly in `folder`. */
+  private async folderWeightsSize(folder: string): Promise<number> {
+    try {
+      const children: string[] = (await fs.readdirSync(folder)) ?? []
+      let total = 0
+      for (const child of children) {
+        if (!child.toLowerCase().endsWith('.safetensors')) continue
+        const stat = await fs.fileStat(child).catch(() => null)
+        if (stat && !stat.isDirectory) total += stat.size
+      }
+      return total
+    } catch (e) {
+      logger.warn(`Could not size MLX folder ${folder}: ${String(e)}`)
+      return 0
     }
   }
 

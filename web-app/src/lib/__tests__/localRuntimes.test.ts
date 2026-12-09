@@ -8,6 +8,7 @@ import {
   hfPullName,
   hostFromBaseUrl,
   isLocalRuntimeProvider,
+  localRuntimePort,
   probeRuntime,
   pullOllamaModel,
   quantFromFileName,
@@ -255,5 +256,15 @@ describe('fetchOllamaArch', () => {
     const { fetchOllamaArch } = await import('../localRuntimes')
     fetchTauri.mockRejectedValue(new Error('refused'))
     expect(await fetchOllamaArch('x')).toBeNull()
+  })
+})
+
+describe('localRuntimePort', () => {
+  it('reads the port of a local address only', () => {
+    expect(localRuntimePort('http://localhost:1234')).toBe(1234)
+    expect(localRuntimePort('http://127.0.0.1:1235')).toBe(1235)
+    expect(localRuntimePort('http://192.168.1.5:1234')).toBeNull()
+    expect(localRuntimePort('http://localhost')).toBeNull()
+    expect(localRuntimePort('not a url')).toBeNull()
   })
 })

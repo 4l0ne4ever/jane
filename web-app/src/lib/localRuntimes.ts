@@ -101,6 +101,22 @@ export function hostFromBaseUrl(baseUrl: string | undefined, id: LocalRuntimeId)
   return baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')
 }
 
+/**
+ * The port of a runtime Jane talks to on this machine, from its provider's
+ * address; null for a remote address (Jane does not start that one) or when
+ * the address names no port.
+ */
+export function localRuntimePort(host: string): number | null {
+  try {
+    const url = new URL(host)
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return null
+    const port = Number(url.port)
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null
+  } catch {
+    return null
+  }
+}
+
 // Ollama rejects browser origins it does not know; tauri:// is on its default
 // allow list, so name it explicitly the way the provider path already does.
 const LOCAL_HEADERS = { Origin: 'tauri://localhost' }

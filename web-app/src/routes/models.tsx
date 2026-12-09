@@ -5,6 +5,8 @@ import { Loader, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { route } from '@/constants/routes'
 import HeaderPage from '@/containers/HeaderPage'
+import { LocalModelScanSection } from '@/containers/LocalModelScanSection'
+import { useLocalModelScan } from '@/lib/localModelScan'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -44,6 +46,7 @@ function InstalledModelsPage() {
   const refreshRuntimes = useLocalRuntimes((s) => s.refresh)
   const runtimes = useLocalRuntimes((s) => s.runtimes)
   const tools = useLocalTools((s) => s.tools)
+  const detectTools = useLocalTools((s) => s.detect)
   const hardware = useHardware((s) => s.hardwareData)
   const appleSilicon = isAppleSilicon(hardware)
   const visibleEngines = useMemo(
@@ -80,12 +83,15 @@ function InstalledModelsPage() {
 
   useEffect(() => {
     void refreshRuntimes()
-  }, [refreshRuntimes])
+    // "Not installed" vs "Stopped" needs a detection; the Engines page may not
+    // have run one yet this session.
+    if (useLocalTools.getState().detectedAt === null) void detectTools()
+  }, [refreshRuntimes, detectTools])
 
   const refreshAll = async () => {
     setBusy(true)
     try {
-      await Promise.all([loadBuiltIn(), refreshRuntimes()])
+      await Promise.all([loadBuiltIn(), refreshRuntimes(), detectTools()])
     } finally {
       setBusy(false)
     }
@@ -132,11 +138,17 @@ function InstalledModelsPage() {
       await deleteInstalledModel(model)
       if (model.engine === 'llamacpp' || model.engine === 'mlx') await loadBuiltIn()
       toast.success(
-        t('jane:models.deleted', {
-          name: model.name,
-          size: model.sizeBytes ? formatBytes(model.sizeBytes) : '—',
-        })
+        model.linked
+          ? t('jane:models.removedLinked', { name: model.name })
+          : t('jane:models.deleted', {
+              name: model.name,
+              size: model.sizeBytes ? formatBytes(model.sizeBytes) : '—',
+            })
       )
+      // A linked model's file is on disk again as one Jane could add.
+      if (model.linked && useLocalModelScan.getState().result) {
+        void useLocalModelScan.getState().scan()
+      }
     } catch (error) {
       toast.error(t('jane:models.deleteFailed', { name: model.name }), {
         description: error instanceof Error ? error.message : String(error),
@@ -227,6 +239,8 @@ function InstalledModelsPage() {
             </div>
           </section>
 
+          <LocalModelScanSection onAdded={() => void loadBuiltIn()} />
+
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-48">
               <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -282,6 +296,9 @@ function InstalledModelsPage() {
                       <span>{getProviderTitle(m.engine)}</span>
                       {m.detail && <span className="font-mono">{m.detail}</span>}
                       {m.embedding && <span>{t('jane:runtimes.embedding')}</span>}
+                      {m.linked && (
+                        <span title={t('jane:models.linkedHint')}>{t('jane:models.linked')}</span>
+                      )}
                       {m.loaded && (
                         <span className="text-green-700 dark:text-green-400">
                           {t('jane:runtimes.loaded')}
@@ -317,11 +334,15 @@ function InstalledModelsPage() {
       <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('jane:models.confirmTitle', { name: confirm?.name })}</DialogTitle>
+            <DialogTitle className="break-all">
+              {t('jane:models.confirmTitle', { name: confirm?.name })}
+            </DialogTitle>
             <DialogDescription>
-              {t('jane:models.confirmBody', {
-                size: confirm?.sizeBytes ? formatBytes(confirm.sizeBytes) : '—',
-              })}
+              {confirm?.linked
+                ? t('jane:models.confirmBodyLinked')
+                : t('jane:models.confirmBody', {
+                    size: confirm?.sizeBytes ? formatBytes(confirm.sizeBytes) : '—',
+                  })}
               {confirm && (confirm.engine === 'ollama' || confirm.engine === 'lmstudio') && (
                 <>
                   {' '}
