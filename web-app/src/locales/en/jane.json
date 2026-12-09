@@ -110,7 +110,11 @@
     "found": "Found",
     "notFound": "Not found",
     "ready": "Ready",
-    "skip": "Skip"
+    "skip": "Skip",
+    "installedStopped": "Installed · not running",
+    "notInstalled": "Not installed",
+    "models_one": "{{count}} model",
+    "models_other": "{{count}} models"
   },
   "performance": {
     "title": "Model performance",

@@ -110,7 +110,11 @@
     "found": "Đã thấy",
     "notFound": "Không thấy",
     "ready": "Sẵn sàng",
-    "skip": "Bỏ qua"
+    "skip": "Bỏ qua",
+    "installedStopped": "Đã cài · đang tắt",
+    "notInstalled": "Chưa cài",
+    "models_one": "{{count}} model",
+    "models_other": "{{count}} model"
   },
   "performance": {
     "title": "Hiệu năng model",

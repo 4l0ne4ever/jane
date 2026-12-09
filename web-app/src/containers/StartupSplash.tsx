@@ -5,6 +5,7 @@ import { useTranslation } from '@/i18n/react-i18next-compat'
 import { useHardware } from '@/hooks/useHardware'
 import { hardwareFingerprint, useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useLocalRuntimes } from '@/hooks/useLocalRuntimes'
+import { useLocalTools } from '@/hooks/useLocalTools'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { useServiceHub } from '@/hooks/useServiceHub'
 import { estimateBandwidth } from '@/lib/deviceProfile'
@@ -165,7 +166,7 @@ export function StartupSplash() {
         const mlxModels = (mlxProvider?.models ?? []).filter((m) => !m.embedding)
         patch('mlx', {
           state: mlxProvider ? 'ok' : 'missing',
-          detail: mlxProvider ? `${mlxModels.length} models` : undefined,
+          detail: mlxProvider ? t('jane:splash.models', { count: mlxModels.length }) : undefined,
         })
       }
 
@@ -173,20 +174,28 @@ export function StartupSplash() {
       patch('ollama', { state: 'running' })
       patch('lmstudio', { state: 'running' })
       if (appleSilicon) patch('splash', { state: 'running' })
-      await useLocalRuntimes.getState().refresh()
+      // Whether each app is installed tells "not running" from "not here".
+      await Promise.all([
+        useLocalRuntimes.getState().refresh(),
+        withTimeout(useLocalTools.getState().detect().catch(() => undefined), 8000),
+      ])
       if (cancelledRef.current) return
       const rt = useLocalRuntimes.getState().runtimes
+      const tools = useLocalTools.getState().tools
       const externalIds = appleSilicon
         ? (['ollama', 'lmstudio', 'splash'] as const)
         : (['ollama', 'lmstudio'] as const)
       for (const id of externalIds) {
+        const installed = Boolean(tools[id]?.installed)
         patch(id, {
           state: rt[id].running ? 'ok' : 'missing',
           detail: rt[id].running
-            ? [rt[id].version ? `v${rt[id].version}` : null, `${rt[id].models.length} models`]
+            ? [rt[id].version ? `v${rt[id].version}` : null, t('jane:splash.models', { count: rt[id].models.length })]
                 .filter(Boolean)
                 .join(' · ')
-            : undefined,
+            : installed
+              ? t('jane:splash.installedStopped')
+              : t('jane:splash.notInstalled'),
         })
       }
 
@@ -243,10 +252,7 @@ export function StartupSplash() {
                 </div>
                 {(step.detail || step.state === 'missing') && (
                   <div className="text-xs text-muted-foreground truncate">
-                    {step.detail ||
-                      (step.key === 'ollama' || step.key === 'lmstudio'
-                        ? t('jane:splash.notFound')
-                        : '')}
+                    {step.detail}
                   </div>
                 )}
               </div>
