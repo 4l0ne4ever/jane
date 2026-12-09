@@ -706,6 +706,16 @@ fn first_free_port(preferred: u16, free: impl Fn(u16) -> bool) -> Option<u16> {
 /// The port a local runtime can be started on: `preferred` when nothing holds
 /// it, else the next free one. Splash binds 8000 by default, a port Django,
 /// uvicorn, vLLM and many Docker stacks also use.
+/// The origins Jane's webview sends: `tauri://localhost` (macOS, Linux),
+/// `http://tauri.localhost` (Windows), and the dev server in a debug build.
+fn jane_origins() -> Vec<&'static str> {
+    let mut origins = vec!["tauri://localhost", "http://tauri.localhost"];
+    if cfg!(debug_assertions) {
+        origins.push("http://localhost:1420");
+    }
+    origins
+}
+
 #[tauri::command]
 pub async fn find_free_local_port<R: Runtime>(
     window: WebviewWindow<R>,
@@ -769,6 +779,11 @@ pub async fn serve_splash_model<R: Runtime>(
     }
     if let Some(p) = port {
         cmd.arg("--port").arg(p.to_string());
+    }
+    // Splash answers a webview only for the origins it is told to: without
+    // Jane's own, every chat request from the app is refused.
+    for origin in jane_origins() {
+        cmd.arg("--allowed-origin").arg(origin);
     }
     strip_appimage_env(&mut cmd);
     cmd.env("PATH", installer_path(&home))
@@ -1679,4 +1694,11 @@ mod tests {
         assert_eq!(split_output(&mut buf, "0.0%\r\n"), vec!["####  20.0%"]);
         assert!(buf.is_empty());
     }
+    #[test]
+    fn splash_admits_the_webview_origins() {
+        let origins = jane_origins();
+        assert!(origins.contains(&"tauri://localhost"));
+        assert!(origins.contains(&"http://tauri.localhost"));
+    }
+
 }

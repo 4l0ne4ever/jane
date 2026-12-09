@@ -132,8 +132,18 @@ export function ollamaModelName(repoOrModel: string, quant?: string | null): str
       .replace(/^[^a-z0-9]+/, '')
       .replace(/-+$/, '')
       .slice(0, max) || 'model'
-  const base = clean(repoOrModel.split('/').pop() ?? repoOrModel, 80)
-  return quant ? `${base}:${clean(quant, 128)}` : base
+  let base = clean(repoOrModel.split('/').pop() ?? repoOrModel, 80)
+  if (!quant) return base
+  const tag = clean(quant, 128)
+  // A name that already ends in its quantization (one of Jane's models, named
+  // after its file) does not repeat it: `jan-v3.5-4b:q4_k_xl`.
+  for (const sep of ['-', '.', '_']) {
+    if (base.endsWith(`${sep}${tag}`) && base.length > tag.length + 1) {
+      base = base.slice(0, -(tag.length + 1))
+      break
+    }
+  }
+  return `${base}:${tag}`
 }
 
 /** The families the installed Splash serves; throws when it cannot say. */

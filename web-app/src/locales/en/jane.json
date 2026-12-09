@@ -375,7 +375,7 @@
     "needsCopy": "Ollama keeps its models on another drive or folder, so it needs its own copy of {{model}} ({{size}}).",
     "copyAnyway": "Copy",
     "downloadStarted": "Downloading {{model}} with {{engine}}.",
-    "splashStarting": "Starting {{model}} with Splash. The first start downloads its speed-up draft.",
+    "splashStarting": "Starting {{model}} with Splash…",
     "failed": "Could not add {{model}} to {{engine}}",
     "checking": "Checking…",
     "otherEngines": "Run with another engine",

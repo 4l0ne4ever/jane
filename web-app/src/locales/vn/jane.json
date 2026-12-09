@@ -375,7 +375,7 @@
     "needsCopy": "Ollama để model ở ổ hoặc thư mục khác, nên cần một bản chép riêng của {{model}} ({{size}}).",
     "copyAnyway": "Chép",
     "downloadStarted": "Đang tải {{model}} bằng {{engine}}.",
-    "splashStarting": "Đang khởi động {{model}} bằng Splash. Lần đầu sẽ tải thêm bản nháp tăng tốc.",
+    "splashStarting": "Đang khởi động {{model}} bằng Splash…",
     "failed": "Không thêm được {{model}} vào {{engine}}",
     "checking": "Đang kiểm tra…",
     "otherEngines": "Chạy bằng engine khác",

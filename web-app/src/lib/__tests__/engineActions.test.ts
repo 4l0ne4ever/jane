@@ -6,6 +6,7 @@ vi.mock('@/lib/engineLinks', async (orig) => ({ ...(await orig<object>()) }))
 vi.mock('@janhq/core', () => ({ EngineManager: { instance: () => ({ get: () => undefined }) } }))
 
 import { engineDownloadKey, engineModelNames, findEngineModel, janeRepoId, refTag } from '../engineActions'
+import { ollamaModelName } from '../engineLinks'
 
 const unsloth = {
   repoId: 'unsloth/Qwen3.6-35B-A3B-GGUF',
@@ -63,5 +64,14 @@ describe('janeRepoId', () => {
     expect(janeRepoId('Jan-v3.5-4B')).toBe('jane/Jan-v3.5-4B')
     expect(janeRepoId('weird name..x--y')).toBe('jane/weird-name.x-y')
     expect(janeRepoId('///')).toBe('jane/model')
+  })
+})
+
+describe('ollamaModelName', () => {
+  it('names a Hub file by repository and quantization, without repeating it', () => {
+    expect(ollamaModelName('unsloth/Qwen3.6-35B-A3B-GGUF', 'UD-Q4_K_M')).toBe('qwen3.6-35b-a3b-gguf:ud-q4_k_m')
+    expect(ollamaModelName('jane/Jan-v3.5-4B-Q4_K_XL', 'Q4_K_XL')).toBe('jan-v3.5-4b:q4_k_xl')
+    expect(ollamaModelName('jane/Q4_K_XL', 'Q4_K_XL')).toBe('q4_k_xl:q4_k_xl')
+    expect(ollamaModelName('jane/Jan-v3.5-4B', null)).toBe('jan-v3.5-4b')
   })
 })
