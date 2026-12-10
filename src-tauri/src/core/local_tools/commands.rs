@@ -927,10 +927,13 @@ fn is_ollama_process(args: &str) -> bool {
     matches!(exe_name(args), "ollama" | "Ollama")
 }
 
-/// A `splash serve` launcher: Splash's `install/launcher.py` run with `serve`
-/// (both Jane's checkout and Homebrew's `splash` exec into it), or Splash.app.
-/// Matched on whole arguments, so a shell or editor whose command line merely
-/// mentions "splash" and "serve" is never touched.
+/// A process of a running `splash serve`: the `install/launcher.py serve` it
+/// starts as, the `python -m server.server` the launcher leaves running (it
+/// outlives the launcher, so Jane is no longer its parent), the
+/// `splash serve-native` engine that server runs, or Splash.app. The server
+/// counts only when its Python is a Splash install's own. Matched on whole
+/// arguments, so a shell or editor whose command line merely mentions
+/// "splash" and "serve" is never touched.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_splash_process(args: &str) -> bool {
     let tokens: Vec<&str> = args.split_whitespace().collect();
@@ -941,6 +944,20 @@ fn is_splash_process(args: &str) -> bool {
         if tokens[i + 1..].contains(&"serve") {
             return true;
         }
+    }
+    let argv0 = tokens.first().copied().unwrap_or("");
+    let in_splash_install = {
+        let lower = argv0.to_ascii_lowercase();
+        lower.contains("/splash/") || lower.contains("splash.app/")
+    };
+    let runs_server = tokens
+        .windows(2)
+        .any(|w| w[0] == "-m" && w[1] == "server.server");
+    if in_splash_install && exe_name(args).starts_with("python") && runs_server {
+        return true;
+    }
+    if exe_name(args) == "splash" && tokens.get(1) == Some(&"serve-native") {
+        return true;
     }
     exe_name(args) == "Splash" && args.contains("Splash.app/Contents/MacOS/")
 }
@@ -1647,6 +1664,21 @@ mod tests {
             "/Users/u/.jane/splash/.venv/bin/python -u /Users/u/.jane/splash/install/launcher.py serve --model mlx-community/Qwen3.8-27B-4bit --port 8000"
         ));
         assert!(is_splash_process("/Applications/Splash.app/Contents/MacOS/Splash"));
+        // What the launcher leaves running once it has started the server.
+        assert!(is_splash_process(
+            "/Users/u/.jane/splash/libexec/python/bin/python3 -u -P -m server.server /Users/u/Library/Application Support/Splash/models/.resolved/abc --model jane/Qwen3.6-35B-A3B-UD-IQ3_XXS --port 8001"
+        ));
+        assert!(is_splash_process(
+            "/opt/homebrew/Cellar/splash/1.8.0/libexec/python/bin/python3 -u -P -m server.server /x --model m"
+        ));
+        assert!(is_splash_process(
+            "/Users/u/.jane/splash/libexec/engine/splash serve-native /Users/u/Library/Application Support/Splash/models/.resolved/abc auto auto"
+        ));
+        // Another project's `server.server`, or Splash's engine asked something else.
+        assert!(!is_splash_process("/usr/bin/python3 -m server.server --port 8000"));
+        assert!(!is_splash_process("/Users/u/venv/bin/python -m server.server"));
+        assert!(!is_splash_process("/Users/u/.jane/splash/libexec/engine/splash --version"));
+        assert!(!is_splash_process("/Users/u/.jane/splash/libexec/python/bin/python3 -m pip list"));
         // Mentions of splash and serve elsewhere are left alone.
         assert!(!is_splash_process("/bin/zsh -c ps ax | grep splash; echo serve"));
         assert!(!is_splash_process("vim splash_server.py"));
