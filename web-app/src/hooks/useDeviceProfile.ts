@@ -8,6 +8,7 @@ import {
   benchmarkMemoryBandwidth,
   estimateBandwidth,
   predictTokensPerSecond,
+  bytesReadPerToken,
   updateCalibration,
   ENGINE_SPEED_META,
   type EngineCalibrationMap,
@@ -37,7 +38,9 @@ interface DeviceProfileState {
     hardware: HardwareData,
     modelBytes: number,
     observedTps: number,
-    engine?: InferenceEngineId
+    engine?: InferenceEngineId,
+    /** The model's name or id, to tell a mixture-of-experts model by. */
+    modelName?: string | null
   ) => void
   resetCalibration: () => void
 }
@@ -116,7 +119,7 @@ export const useDeviceProfile = create<DeviceProfileState>()(
         }
       },
 
-      recordObservation: (hardware, modelBytes, observedTps, engine) => {
+      recordObservation: (hardware, modelBytes, observedTps, engine, modelName) => {
         const {
           calibration,
           calibrationSamples,
@@ -128,7 +131,7 @@ export const useDeviceProfile = create<DeviceProfileState>()(
           cpuGbps: cpuBenchmarkGbps,
           gpuGbps: gpuBenchmarkGbps,
         })
-        const predicted = predictTokensPerSecond(modelBytes, bw, 1)
+        const predicted = predictTokensPerSecond(bytesReadPerToken(modelBytes, modelName), bw, 1)
         const patch: Partial<DeviceProfileState> = {}
         if (!engine || engine === 'llamacpp' || engine === 'ollama') {
           const next = updateCalibration(calibration, calibrationSamples, observedTps, predicted)
@@ -155,6 +158,17 @@ export const useDeviceProfile = create<DeviceProfileState>()(
     {
       name: localStorageKey.deviceProfile,
       storage: createJSONStorage(() => localStorage),
+      // v1: speeds are predicted from the bytes a token reads (MoE models
+      // read only their active experts). Factors learned against the old
+      // whole-model prediction do not carry over, so they start again.
+      version: 1,
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Partial<DeviceProfileState>
+        if (version < 1) {
+          return { ...state, calibration: 1, calibrationSamples: 0, engineCalibrations: {} }
+        }
+        return state
+      },
       partialize: (s) => ({
         cpuBenchmarkGbps: s.cpuBenchmarkGbps,
         gpuBenchmarkGbps: s.gpuBenchmarkGbps,
@@ -186,7 +200,8 @@ export function assessWithProfile(
   hardware: HardwareData,
   ctxLength?: number,
   engine?: InferenceEngineId,
-  format?: ModelWeightFormat
+  format?: ModelWeightFormat,
+  modelName?: string | null
 ): FitResult {
   const { cpuBenchmarkGbps, gpuBenchmarkGbps, calibration, engineCalibrations } =
     useDeviceProfile.getState()
@@ -198,6 +213,7 @@ export function assessWithProfile(
     engine,
     engineCalibrations,
     format,
+    modelName,
   })
 }
 
@@ -206,12 +222,20 @@ export function useDeviceFit(
   modelBytes: number | null | undefined,
   ctxLength?: number,
   engine?: InferenceEngineId,
-  format?: ModelWeightFormat
+  format?: ModelWeightFormat,
+  modelName?: string | null
 ) {
   const hardware = useHardware((s) => s.hardwareData)
   const profile = useMeasuredProfile()
   return useMemo(
-    () => assessModel(modelBytes ?? null, hardware, { ctxLength, engine, format, ...profile }),
-    [modelBytes, hardware, ctxLength, engine, format, profile]
+    () =>
+      assessModel(modelBytes ?? null, hardware, {
+        ctxLength,
+        engine,
+        format,
+        modelName,
+        ...profile,
+      }),
+    [modelBytes, hardware, ctxLength, engine, format, modelName, profile]
   )
 }

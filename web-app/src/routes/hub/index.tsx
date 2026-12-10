@@ -283,11 +283,10 @@ function HubContent() {
       const allowed: DeviceFit[] =
         fitFilter === 'smooth' ? ['smooth'] : ['smooth', 'ok']
       filtered = filtered.filter((model) => {
-        const { fit } = assessModel(
-          hubModelBytes(model),
-          hardwareData,
-          measuredProfile
-        )
+        const { fit } = assessModel(hubModelBytes(model), hardwareData, {
+          ...measuredProfile,
+          modelName: model.model_name,
+        })
         return allowed.includes(fit)
       })
     }

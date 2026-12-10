@@ -25,6 +25,8 @@ const DOTS: Record<Exclude<DeviceFit, 'unknown'>, string> = {
 
 interface DeviceFitBadgeProps {
   modelBytes: number | null | undefined
+  /** The model's name or id: a mixture-of-experts model (e.g. 35B-A3B) decodes much faster than its size. */
+  modelName?: string | null
   ctxLength?: number
   /** Active inference engine for the primary pill estimate (defaults to llama.cpp). */
   engine?: InferenceEngineId
@@ -39,6 +41,7 @@ interface DeviceFitBadgeProps {
 
 export const DeviceFitBadge = memo(function DeviceFitBadge({
   modelBytes,
+  modelName,
   ctxLength,
   engine,
   format,
@@ -52,7 +55,8 @@ export const DeviceFitBadge = memo(function DeviceFitBadge({
     modelBytes,
     ctxLength,
     activeEngine,
-    format
+    format,
+    modelName
   )
   const engineSpeeds = engines ? allSpeeds.filter((s) => engines.includes(s.engine)) : allSpeeds
   if (fit === 'unknown') return null

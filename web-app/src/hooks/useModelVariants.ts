@@ -48,7 +48,7 @@ export function useModelVariants(model: CatalogModel | undefined) {
   const recommended = useMemo(() => {
     let best: (SizedVariant & { fit: DeviceFit }) | null = null
     for (const v of variants) {
-      const { fit } = assessModel(v.bytes, hardware, profile)
+      const { fit } = assessModel(v.bytes, hardware, { ...profile, modelName: model?.model_name })
       if (fit === 'heavy' || fit === 'unknown') continue
       if (
         !best ||
@@ -59,7 +59,7 @@ export function useModelVariants(model: CatalogModel | undefined) {
       }
     }
     return best
-  }, [variants, hardware, profile])
+  }, [variants, hardware, profile, model?.model_name])
   return { variants, recommended }
 }
 

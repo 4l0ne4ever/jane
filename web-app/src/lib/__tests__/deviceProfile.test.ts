@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import type { HardwareData, GPU } from '@/hooks/useHardware'
 import {
+  activeWeightFraction,
   assessModel,
+  bytesReadPerToken,
   classifyFit,
   estimateBandwidth,
   estimateEngineSpeeds,
@@ -180,5 +182,67 @@ describe('estimateEngineSpeeds', () => {
     const asSplash = assessModel(4 * GB, m2, { engine: 'splash' })
     expect(asSplash.tokensPerSecond!).toBeGreaterThan(asLlama.tokensPerSecond!)
     expect(asSplash.engineSpeeds.length).toBe(5)
+  })
+})
+
+describe('mixture-of-experts models', () => {
+  it('reads the active share from names that state it', () => {
+    expect(activeWeightFraction('Qwen3.6-35B-A3B-UD-IQ3_XXS')).toBeCloseTo(3 / 35)
+    expect(activeWeightFraction('jane/Qwen3.6-35B-A3B-UD-IQ3_XXS')).toBeCloseTo(3 / 35)
+    expect(activeWeightFraction('qwen3:30b-a3b')).toBeCloseTo(3 / 30)
+    expect(activeWeightFraction('gemma-4-26B-A4B-it')).toBeCloseTo(4 / 26)
+    expect(activeWeightFraction('Qwen3-235B-A22B-Instruct')).toBeCloseTo(22 / 235)
+    expect(activeWeightFraction('Mixtral-8x7B-Instruct-v0.1')).toBeCloseTo(0.275)
+    expect(activeWeightFraction('gpt-oss-20b')).toBeCloseTo(3.6 / 21)
+    expect(activeWeightFraction('openai/gpt-oss-120b')).toBeCloseTo(5.1 / 117)
+  })
+
+  it('treats every other model as dense', () => {
+    for (const name of [
+      'Jan-v3.5-4B-Q4_K_XL',
+      'Qwen3.8-27B-GGUF:UD-Q4_K_M',
+      'Llama-3.1-8B-Instruct',
+      'gemma-4-E4B-it-MLX-4bit',
+      'model-Q4_K_M',
+      '',
+      null,
+      undefined,
+    ]) {
+      expect(activeWeightFraction(name)).toBe(1)
+    }
+  })
+
+  it('reads all of a dense model per token and much less of an MoE one', () => {
+    expect(bytesReadPerToken(3 * GB, 'Jan-v3.5-4B')).toBe(3 * GB)
+    const moe = bytesReadPerToken(15 * GB, 'Qwen3.6-35B-A3B')
+    expect(moe).toBeLessThan(15 * GB * 0.2)
+    expect(moe).toBeGreaterThan(15 * GB * (3 / 35))
+  })
+
+  // Measured on an Apple M4 (WebGPU bandwidth 85 GB/s): llama.cpp decodes a
+  // 3.0 GB dense 4B at 31.7 tok/s and the 15 GB Qwen3.6-35B-A3B at 34 tok/s;
+  // Splash decodes the latter at 61 tok/s.
+  it('predicts measured speeds within a third', () => {
+    const m4 = mac('Apple M4', 24)
+    const opts = { gpuBenchmarkGbps: 85 }
+    const speed = (bytes: number, name: string, engine: string) =>
+      estimateEngineSpeeds(bytes, m4, { ...opts, modelName: name }).find(
+        (s) => s.engine === engine
+      )!.tokensPerSecond
+    const within = (got: number, want: number) => {
+      expect(got).toBeGreaterThan(want * 0.67)
+      expect(got).toBeLessThan(want * 1.33)
+    }
+    within(speed(3.0e9, 'Jan-v3.5-4B-Q4_K_XL', 'llamacpp'), 31.7)
+    within(speed(14.97e9, 'Qwen3.6-35B-A3B-UD-IQ3_XXS', 'llamacpp'), 34)
+    within(speed(14.97e9, 'jane/Qwen3.6-35B-A3B-UD-IQ3_XXS', 'splash'), 61)
+  })
+
+  it('needs the memory of the whole model whatever its speed', () => {
+    const m4 = mac('Apple M4', 16)
+    const dense = assessModel(15 * GB, m4, { modelName: 'Some-32B-Dense' })
+    const moe = assessModel(15 * GB, m4, { modelName: 'Qwen3.6-35B-A3B' })
+    expect(moe.memoryTier).toBe(dense.memoryTier)
+    expect(moe.tokensPerSecond!).toBeGreaterThan(dense.tokensPerSecond! * 4)
   })
 })

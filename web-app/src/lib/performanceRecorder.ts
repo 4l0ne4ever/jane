@@ -44,10 +44,16 @@ export function recordGeneration(
 
   if (!CALIBRATING_PROVIDERS.has(provider as InferenceEngineId)) return
   const engine = provider as InferenceEngineId
+  // Splash serving Jane's own files (`jane/<slug>`) reports no size: those
+  // are Jane's models, so the resolver knows it.
+  const runtimeBytes =
+    engine === 'llamacpp' || engine === 'mlx' ? null : runtimeModelBytes(engine, modelId)
   const bytesPromise: Promise<number | null> =
-    engine === 'llamacpp' || engine === 'mlx'
-      ? (resolveLocalModelBytes?.(modelId) ?? Promise.resolve(null))
-      : Promise.resolve(runtimeModelBytes(engine, modelId))
+    runtimeBytes != null
+      ? Promise.resolve(runtimeBytes)
+      : engine === 'llamacpp' || engine === 'mlx' || engine === 'splash'
+        ? (resolveLocalModelBytes?.(modelId) ?? Promise.resolve(null))
+        : Promise.resolve(null)
   void bytesPromise
     .then((bytes) => {
       if (!bytes) return
@@ -57,7 +63,8 @@ export function recordGeneration(
           useHardware.getState().hardwareData,
           bytes,
           speed.tokenSpeed,
-          engine
+          engine,
+          modelId
         )
     })
     .catch(() => {})

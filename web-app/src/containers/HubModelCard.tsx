@@ -101,6 +101,7 @@ export const HubModelCard = memo(function HubModelCard({
               </span>
               <DeviceFitBadge
                 modelBytes={derived.bytes}
+                modelName={model.model_name}
                 engine={model.is_mlx ? 'mlx' : 'llamacpp'}
                 format={model.is_mlx ? 'mlx' : 'gguf'}
               />

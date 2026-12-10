@@ -543,6 +543,7 @@ function HubModelDetailContent() {
                                   format={weightFormat}
                                   engines={rowEngines}
                                   modelBytes={parseFileSize(variant.file_size)}
+                                  modelName={`${modelData.model_name} ${variant.model_id}`}
                                 />
                               </div>
                             </td>

@@ -233,6 +233,56 @@ export function estimateBandwidth(
   return { ...cpu, label: hardware.cpu?.name || 'CPU' }
 }
 
+/**
+ * The share of a model's weights read for each generated token. A dense model
+ * reads all of them; a mixture-of-experts model reads only its shared layers
+ * and the few experts the router picks, so a 35B-A3B model decodes about as
+ * fast as a 3B one while needing the memory of a 35B one. Taken from the
+ * name, where MoE releases state it:
+ *   - `35B-A3B`, `30b-a3b`, `26B-A4B`: total and active parameters;
+ *   - `8x7B`: N experts of which 2 run (Mixtral's layout);
+ *   - gpt-oss, which publishes its active counts separately.
+ * Anything else counts as dense (1).
+ */
+export function activeWeightFraction(name: string | null | undefined): number {
+  if (!name) return 1
+  const clamp = (f: number) => Math.min(1, Math.max(0.02, f))
+  const activeOf = /(\d+(?:\.\d+)?)B[-_.]A(\d+(?:\.\d+)?)B(?![a-z])/i.exec(name)
+  if (activeOf) {
+    const total = Number(activeOf[1])
+    const active = Number(activeOf[2])
+    if (total > 0 && active > 0 && active < total) return clamp(active / total)
+  }
+  const experts = /(?:^|[^\d.])(\d+)x(\d+(?:\.\d+)?)B(?![a-z])/i.exec(name)
+  if (experts) {
+    const count = Number(experts[1])
+    // Two experts per token, plus the attention and embeddings every token uses.
+    if (count > 2) return clamp((2 / count) * 1.1)
+  }
+  const gptOss = /gpt-oss[-_]?(\d+)b/i.exec(name)
+  if (gptOss) return Number(gptOss[1]) >= 100 ? 5.1 / 117 : 3.6 / 21
+  return 1
+}
+
+/**
+ * A mixture-of-experts model decodes slower than its active weights alone
+ * suggest: routing, scattered expert reads and the attention every token
+ * runs. Measured on an M4: Qwen3.6-35B-A3B decodes at 34 tok/s in llama.cpp
+ * and 61 tok/s in Splash, 0.6 of what 3B of 35B would give on both.
+ */
+const MOE_DECODE_EFFICIENCY = 0.6
+
+/**
+ * The bytes a model effectively reads per generated token: all of a dense
+ * model, and for a mixture-of-experts model its active share, slowed by
+ * [MOE_DECODE_EFFICIENCY]. Speeds are predicted and calibrated on this, so
+ * replies from dense and MoE models teach the same factor.
+ */
+export function bytesReadPerToken(modelBytes: number, modelName?: string | null): number {
+  const fraction = activeWeightFraction(modelName)
+  return fraction < 1 ? (modelBytes * fraction) / MOE_DECODE_EFFICIENCY : modelBytes
+}
+
 export function predictTokensPerSecond(
   modelBytes: number,
   bandwidth: Pick<BandwidthEstimate, 'gbps' | 'efficiency'> & {
@@ -269,13 +319,17 @@ export function estimateEngineSpeeds(
     calibration?: number
     engineCalibrations?: EngineCalibrationMap
     format?: ModelWeightFormat
+    /** The model's name or id, to tell a mixture-of-experts model by. */
+    modelName?: string | null
   } = {}
 ): EngineSpeedEstimate[] {
+  // Where the weights live depends on all of them; what one token reads, on
+  // the active share only.
   const bw = estimateBandwidth(hardware, modelBytes, {
     cpuGbps: opts.cpuBenchmarkGbps,
     gpuGbps: opts.gpuBenchmarkGbps,
   })
-  const baseTps = predictTokensPerSecond(modelBytes, bw, 1)
+  const baseTps = predictTokensPerSecond(bytesReadPerToken(modelBytes, opts.modelName), bw, 1)
   const fallbackCal = opts.calibration ?? 1
 
   return supportedEnginesForHardware(hardware, opts.format ?? 'any').map((engine) => {
@@ -305,6 +359,8 @@ export function assessModel(
     engine?: InferenceEngineId
     engineCalibrations?: EngineCalibrationMap
     format?: ModelWeightFormat
+    /** The model's name or id, to tell a mixture-of-experts model by. */
+    modelName?: string | null
   } = {}
 ): FitResult {
   const memoryTier = estimateModelFit(

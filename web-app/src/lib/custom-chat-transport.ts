@@ -1,11 +1,5 @@
 import { type UIMessage } from '@ai-sdk/react'
 import { OLLAMA_DEFAULT_CONTEXT, ollamaServedContext } from '@/lib/localRuntimes'
-import { useSplashLiveLogprobs } from '@/hooks/useSplashLogprobs'
-import {
-  bindSplashLogprobsToThread,
-  compactLogprobs,
-  getSplashLogprobsCollector,
-} from '@/lib/splashLogprobs'
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import {
   convertToModelMessages,
@@ -89,6 +83,7 @@ import { paramsSettings } from '@/lib/predefinedParams'
 import { CHAT_SLOT_ID } from '@/constants/models'
 import { createStepMetadata } from '@/lib/stepMetadata'
 import { recordGeneration } from '@/lib/performanceRecorder'
+import { janeRepoId } from '@/lib/janeRepoId'
 
 export type TokenUsageCallback = (
   usage: LanguageModelUsage,
@@ -1521,7 +1516,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     if (app.currentStreamThreadId === threadId) {
       app.setCurrentStreamThreadId(undefined)
     }
-    useSplashLiveLogprobs.getState().clearLive(threadId)
   }
 
   private async openStream(
@@ -1622,9 +1616,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         providerId,
         options.abortSignal
       )
-      if (providerId === 'splash') {
-        bindSplashLogprobsToThread(this.model, threadId)
-      }
       this.setLoadingModel(threadId, false)
       this.setModelLoadProgress(threadId, undefined)
     } catch (error) {
@@ -1808,8 +1799,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     useAppState.getState().updateLiveTokenStats(undefined)
     useAppState.getState().updateThreadLiveTokenStats(threadId, undefined)
 
-    // Pinned for this turn: a later turn on the same transport replaces
-    // this.model, and the logprobs belong to the model that produced them.
     const turnModel = this.model
     const result = streamText({
       model: turnModel,
@@ -1854,16 +1843,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       messageMetadata: ({ part }) => {
         const meta = stepMetadata.onPart(part)
         if (part.type === 'finish' && meta) {
-          if (effectiveProviderName === 'splash') {
-            const collected = getSplashLogprobsCollector(turnModel)?.tokens
-            if (collected && collected.length > 0) {
-              Object.assign(meta, { logprobs: compactLogprobs(collected) })
-            }
-          }
           recordGeneration(effectiveProviderName, modelId, meta, async (id) => {
             const infos = await getServiceHub().models().fetchModels()
             const match = infos.find(
-              (i) => i.id === id && i.providerId === 'llamacpp'
+              (i) =>
+                (i.providerId === 'llamacpp' || i.providerId === 'mlx') &&
+                (i.id === id || janeRepoId(i.id) === id)
             )
             return match?.sizeBytes ?? null
           })
