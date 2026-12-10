@@ -43,7 +43,6 @@ import { PING_OPEN, PING_CLOSE, isSystemNotice } from '@/lib/coworkPing'
 import { EditMessageDialog } from '@/containers/dialogs/EditMessageDialog'
 import { DeleteMessageDialog } from '@/containers/dialogs/DeleteMessageDialog'
 import TokenSpeedIndicator from '@/containers/TokenSpeedIndicator'
-import { TokenLogprobsView } from '@/containers/TokenLogprobsView'
 import { extractFilesFromPrompt, FileMetadata } from '@/lib/fileMetadata'
 import { Button } from '@/components/ui/button'
 import { PromptProgress } from '@/components/PromptProgress'
@@ -969,10 +968,6 @@ export const MessageItem = memo(
               <TokenSpeedIndicator streaming={isStreaming} metadata={metadata} />
             </div>
           </div>
-        )}
-
-        {message.role !== 'user' && (
-          <TokenLogprobsView metadata={metadata} isStreaming={isStreaming} threadId={threadId} />
         )}
 
         {/* Image Preview Dialog */}

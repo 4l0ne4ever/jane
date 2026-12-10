@@ -26,7 +26,7 @@ export const useSplashFamilies = create<SplashFamiliesState>()((set, get) => ({
       const families = await splashFamilies()
       set({ families, readFrom: path })
     } catch (error) {
-      // An older Splash, or one Jane cannot ask: the pinned release's list.
+      // An older Splash, or one Jane cannot ask: the built-in list.
       console.warn('[engines] Splash did not report its families:', error)
       set({ families: null, readFrom: path })
     } finally {

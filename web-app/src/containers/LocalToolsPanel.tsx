@@ -23,7 +23,7 @@ const TOOL_META: Record<LocalToolId, { name: string; logo: string; manualUrl: st
   splash: {
     name: 'Splash',
     logo: '/images/model-provider/splash.svg',
-    manualUrl: 'https://github.com/4l0ne4ever/splashLogprob/releases/tag/v1.7.7-logprobs.1',
+    manualUrl: 'https://github.com/incoai/splash/releases/latest',
   },
   hf: {
     name: 'Hugging Face CLI',

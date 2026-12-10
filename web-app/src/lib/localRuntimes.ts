@@ -12,8 +12,20 @@ import { invoke } from '@tauri-apps/api/core'
 import { fetch as fetchTauri } from '@tauri-apps/plugin-http'
 import { archFromHeader, type GgufArch } from '@/lib/ggufMetadata'
 
-/** The splashLogprob release Jane installs; mirrors `SPLASH_PINNED_TAG` in Rust. */
-export const SPLASH_PINNED_TAG = 'v1.7.7-logprobs.1'
+/** The official Splash release Jane installs; mirrors `SPLASH_VERSION` in Rust. */
+export const SPLASH_VERSION = '1.8.0'
+
+/** Whether `version` (e.g. "1.7.8") is older than the release Jane installs. */
+export function splashIsOutdated(version: string | null | undefined): boolean {
+  const parts = (v: string) => v.split(/[.-]/).slice(0, 3).map((n) => Number.parseInt(n, 10) || 0)
+  if (!version) return false
+  const have = parts(version)
+  const want = parts(SPLASH_VERSION)
+  for (let i = 0; i < 3; i++) {
+    if (have[i] !== want[i]) return have[i] < want[i]
+  }
+  return false
+}
 
 export type LocalRuntimeId = 'ollama' | 'lmstudio' | 'splash'
 
@@ -42,7 +54,7 @@ export const LOCAL_RUNTIMES: Record<LocalRuntimeId, LocalRuntimeInfo> = {
     id: 'splash',
     name: 'Splash',
     defaultHost: 'http://127.0.0.1:8000',
-    installUrl: `https://github.com/4l0ne4ever/splashLogprob/releases/tag/${SPLASH_PINNED_TAG}`,
+    installUrl: `https://github.com/incoai/splash/releases/tag/${SPLASH_VERSION}`,
   },
 }
 

@@ -67,16 +67,28 @@ pub struct LocalToolStatus {
     pub version: Option<String>,
     /// Whether Jane can install it on this OS without a terminal.
     pub can_install: bool,
-    /// Whether the copy found is the build Jane installs and pins itself
-    /// (Splash: `~/.jane/splash` at [`SPLASH_PINNED_TAG`]). Always false for
-    /// tools Jane takes from their vendor as-is.
+    /// Whether the copy found is the one Jane installed itself (Splash:
+    /// the official release in `~/.jane/splash`). Always false for tools the
+    /// user installed some other way.
     pub managed: bool,
 }
 
-/// The splashLogprob release Jane installs; its `serve` streams token logprobs.
-pub const SPLASH_PINNED_TAG: &str = "v1.7.7-logprobs.1";
+/// The official Splash release Jane installs (github.com/incoai/splash).
+pub const SPLASH_VERSION: &str = "1.8.0";
+/// SHA-256 of that release's macOS tarball, as its SHA256SUMS lists it.
+pub const SPLASH_TARBALL_SHA256: &str =
+    "b7c16546f663a8ba40270951248db0ee7c72ec482f644fa574cac30e80a9255a";
 
-/// Where Jane keeps its own checkout of Splash.
+/// The official tarball of [`SPLASH_VERSION`]: Python, engine and kernels,
+/// ready to run (the same file Homebrew's formula installs).
+pub fn splash_tarball_url() -> String {
+    format!(
+        "https://github.com/incoai/splash/releases/download/{v}/splash-{v}-arm64-macos26.tar.gz",
+        v = SPLASH_VERSION
+    )
+}
+
+/// Where Jane keeps its own copy of Splash.
 pub(crate) fn jane_splash_dir(home: &Path) -> PathBuf {
     home.join(".jane").join("splash")
 }
@@ -91,7 +103,7 @@ pub(crate) fn splash_app_bundle(home: &Path) -> Option<PathBuf> {
     .find(|p| p.is_dir())
 }
 
-/// Whether `path` (after resolving links) is inside Jane's own Splash checkout.
+/// Whether `path` (after resolving links) is inside Jane's own Splash copy.
 pub(crate) fn is_jane_managed_splash(path: &Path, home: &Path) -> bool {
     let Ok(root) = jane_splash_dir(home).canonicalize() else {
         return false;
@@ -151,8 +163,8 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
             }
         }
         LocalTool::Splash => {
-            // Only the `splash` CLI launcher: Jane's pinned checkout first, so
-            // it wins over a Homebrew copy of upstream Splash. Splash.app's GUI
+            // Only the `splash` CLI launcher: Jane's own copy first, so the
+            // release Jane installed wins over an older one elsewhere. Splash.app's GUI
             // executable (Contents/MacOS/Splash) is not a CLI and is never run
             // with `--version` or `serve`; see `splash_app_bundle`.
             if cfg!(target_os = "macos") {

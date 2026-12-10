@@ -26,7 +26,8 @@ import { openExternalUrl } from '@/lib/externalLink'
 import {
   LOCAL_RUNTIMES,
   OLLAMA_SUGGESTIONS,
-  SPLASH_PINNED_TAG,
+  SPLASH_VERSION,
+  splashIsOutdated,
   runtimeModelWeightFormat,
   SPLASH_SUGGESTIONS,
   fetchOllamaArch,
@@ -39,8 +40,6 @@ import {
   type HfGgufRepo,
   type LocalRuntimeId,
 } from '@/lib/localRuntimes'
-import { useSplashLogprobs } from '@/hooks/useSplashLogprobs'
-import { Switch } from '@/components/ui/switch'
 import { jobPercent, useLocalRuntimes, type DownloadJob } from '@/hooks/useLocalRuntimes'
 import { useDeviceProfile } from '@/hooks/useDeviceProfile'
 import { useLiveResourcesPolling, useLiveResourcesStore } from '@/hooks/useLiveResources'
@@ -239,8 +238,6 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   const stop = useLocalTools((s) => s.stop)
   const serveSplash = useLocalTools((s) => s.serveSplash)
   const refreshRuntime = useLocalRuntimes((s) => s.refresh)
-  const logprobsEnabled = useSplashLogprobs((s) => s.enabled)
-  const setLogprobsEnabled = useSplashLogprobs((s) => s.setEnabled)
   const [starting, setStarting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [releasing, setReleasing] = useState(false)
@@ -321,11 +318,14 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   // chosen model; the CLI serves one model per `splash serve`.
   const splashAppOnly = id === 'splash' && Boolean(tool?.path?.endsWith('.app'))
   const splashCli = id === 'splash' && Boolean(tool?.installed) && !splashAppOnly
-  // Installed, but not the logprobs build Jane pins (e.g. Homebrew's Splash).
-  const splashNotPinned =
-    id === 'splash' && Boolean(tool?.installed) && !tool?.managed && tool?.can_install !== false
   const installing = job?.state === 'installing'
   const version = state.version ?? tool?.version
+  // Installed, but older than the official release Jane installs.
+  const splashOutdated =
+    id === 'splash' &&
+    Boolean(tool?.installed) &&
+    tool?.can_install !== false &&
+    splashIsOutdated(version)
 
   const onStart = async () => {
     setStarting(true)
@@ -442,24 +442,17 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
 
       {id === 'splash' && (
         <div className="flex flex-col gap-3 border-t border-border/50 pt-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">{t('jane:runtimes.splashLogprobs')}</p>
-              <p className="text-xs text-muted-foreground">{t('jane:runtimes.splashLogprobsDesc')}</p>
-            </div>
-            <Switch checked={logprobsEnabled} onCheckedChange={setLogprobsEnabled} />
-          </div>
-          {splashNotPinned && !installing && (
+          {splashOutdated && !installing && (
             <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
               <p className="text-xs text-foreground">
-                {t('jane:runtimes.splashNotPinned', {
+                {t('jane:runtimes.splashOutdated', {
                   version: version ? `v${version}` : '',
-                  tag: SPLASH_PINNED_TAG,
+                  latest: SPLASH_VERSION,
                 })}
               </p>
               <Button size="sm" variant="outline" className="shrink-0" onClick={() => void install('splash')}>
                 <Download className="size-3.5" />
-                {t('jane:runtimes.splashInstallPinned')}
+                {t('jane:runtimes.splashUpdate', { latest: SPLASH_VERSION })}
               </Button>
             </div>
           )}
@@ -531,6 +524,7 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                         engine={id}
                         format={runtimeModelWeightFormat(id, m)}
                         modelBytes={m.sizeBytes}
+                        modelName={`${m.id} ${m.displayName}`}
                       />
                     )}
                   </div>
@@ -899,7 +893,7 @@ const QuantRow = memo(function QuantRow({ repoId, file }: { repoId: string; file
     <div className="flex flex-wrap items-center gap-2 text-sm py-1">
       <span className="font-mono text-foreground w-24">{file.quant}</span>
       <span className="font-mono tabular-nums text-muted-foreground w-20">{formatBytes(file.sizeBytes)}</span>
-      <DeviceFitBadge compact format="gguf" modelBytes={file.sizeBytes} />
+      <DeviceFitBadge compact format="gguf" modelBytes={file.sizeBytes} modelName={repoId} />
       <div className="flex gap-1.5 ml-auto">
         {RUNTIME_IDS.map((rid) => {
           const isRunning = running[rid]

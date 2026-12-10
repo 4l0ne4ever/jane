@@ -1,6 +1,7 @@
 use super::{
     can_install, is_jane_managed_splash, jane_splash_dir, lmstudio_home, locate, parse_version,
-    splash_app_bundle, LocalTool, LocalToolStatus, SPLASH_PINNED_TAG,
+    splash_app_bundle, splash_tarball_url, LocalTool, LocalToolStatus, SPLASH_TARBALL_SHA256,
+    SPLASH_VERSION,
 };
 use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
@@ -18,65 +19,76 @@ pub const INSTALL_EVENT: &str = "local-tool-install";
 /// Apple Developer ID team that signs Ollama.app ("Infra Technologies, Inc").
 const OLLAMA_TEAM_ID: &str = "3MU9H2V9Y9";
 
-const SPLASH_REPO: &str = "https://github.com/4l0ne4ever/splashLogprob.git";
-
-/// Builds Jane's pinned Splash in `$SPLASH_DIR`. Splash compiles Metal kernels
-/// and runs on Python 3.12-3.14, so both are checked up front with a message a
-/// user can act on, instead of failing deep inside `make`.
+/// Installs the official Splash release in `$SPLASH_DIR`: the tarball its
+/// Homebrew formula uses (Python, engine and Metal kernels, ready to run),
+/// checked against the release's published SHA-256, plus the same `splash`
+/// launcher the formula writes. Nothing is compiled, so neither Xcode nor a
+/// system Python is needed. The old copy is replaced only once the new one
+/// is unpacked, so a failed download leaves it working.
 const SPLASH_INSTALL_SCRIPT: &str = r#"set -euo pipefail
 
-if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
-  echo "Splash needs Xcode. Install Xcode from the App Store, open it once, then try again." >&2
+if [ "$(/usr/bin/uname -m)" != "arm64" ]; then
+  echo "Splash runs only on Macs with Apple Silicon." >&2
   exit 1
 fi
-for tool in metal metallib; do
-  if ! /usr/bin/xcrun -sdk macosx -f "$tool" >/dev/null 2>&1; then
-    echo "Splash needs Xcode's Metal toolchain ($tool not found). Command Line Tools alone are not enough: install Xcode, run 'sudo xcode-select -s /Applications/Xcode.app', and if Xcode asks for it, 'xcodebuild -downloadComponent MetalToolchain'." >&2
-    exit 1
-  fi
-done
-
-PY=""
-for candidate in python3.13 python3.12 python3.14 python3; do
-  if command -v "$candidate" >/dev/null 2>&1 \
-    && "$candidate" -c 'import sys; raise SystemExit(not ((3, 12) <= sys.version_info[:2] < (3, 15)))' >/dev/null 2>&1; then
-    PY="$candidate"
-    break
-  fi
-done
-if [ -z "$PY" ]; then
-  echo "Splash needs Python 3.12, 3.13 or 3.14 (for example: brew install python@3.13)." >&2
+OS="$(/usr/bin/sw_vers -productVersion)"
+MAJOR="${OS%%.*}"
+REST="${OS#*.}"
+MINOR="${REST%%.*}"
+[ "$REST" = "$OS" ] && MINOR=0
+if [ "$MAJOR" -lt 26 ] || { [ "$MAJOR" -eq 26 ] && [ "$MINOR" -lt 4 ]; }; then
+  echo "Splash $SPLASH_VERSION needs macOS 26.4 or newer; this Mac has macOS $OS." >&2
   exit 1
 fi
-echo "Using $PY ($("$PY" --version 2>&1))"
 
-mkdir -p "$(dirname "$SPLASH_DIR")"
-if [ -d "$SPLASH_DIR/.git" ]; then
-  echo "Updating Splash to $SPLASH_TAG..."
-  git -C "$SPLASH_DIR" fetch --depth 1 --force origin "refs/tags/$SPLASH_TAG:refs/tags/$SPLASH_TAG"
-  git -C "$SPLASH_DIR" checkout --force "$SPLASH_TAG"
-else
-  echo "Downloading Splash $SPLASH_TAG..."
-  rm -rf "$SPLASH_DIR"
-  git clone --depth 1 --branch "$SPLASH_TAG" "$SPLASH_REPO" "$SPLASH_DIR"
+T="$(/usr/bin/mktemp -d)"
+trap '/bin/rm -rf "$T"' EXIT
+echo "Downloading Splash $SPLASH_VERSION..."
+/usr/bin/curl -fL --progress-bar -o "$T/splash.tar.gz" "$SPLASH_URL"
+if ! echo "$SPLASH_SHA256  $T/splash.tar.gz" | /usr/bin/shasum -a 256 -c - >/dev/null 2>&1; then
+  echo "The download does not match the checksum Splash published; nothing was changed." >&2
+  exit 1
 fi
 
-echo "Building Splash $SPLASH_TAG (Python environment, Metal kernels, engine)..."
-make -C "$SPLASH_DIR" install-environment all
-chmod +x "$SPLASH_DIR/splash"
+echo "Unpacking..."
+/bin/mkdir "$T/x"
+/usr/bin/tar -xzf "$T/splash.tar.gz" -C "$T/x"
+ROOT="$(/usr/bin/find "$T/x" -mindepth 1 -maxdepth 1 -type d | /usr/bin/head -n 1)"
+if [ -z "$ROOT" ] || [ ! -x "$ROOT/python/bin/python3" ] || [ ! -f "$ROOT/install/launcher.py" ]; then
+  echo "The Splash download is not laid out as expected; nothing was changed." >&2
+  exit 1
+fi
+
+NEW="$SPLASH_DIR.new"
+OLD="$SPLASH_DIR.old"
+/bin/rm -rf "$NEW" "$OLD"
+/bin/mkdir -p "$NEW"
+/bin/mv "$ROOT" "$NEW/libexec"
+/bin/cat > "$NEW/splash" <<LAUNCHER
+#!/bin/bash
+export PYTHONDONTWRITEBYTECODE=1
+exec "$SPLASH_DIR/libexec/python/bin/python3" -s -u "$SPLASH_DIR/libexec/install/launcher.py" "\$@"
+LAUNCHER
+/bin/chmod 0755 "$NEW/splash"
+if [ -e "$SPLASH_DIR" ]; then
+  /bin/mv "$SPLASH_DIR" "$OLD"
+fi
+/bin/mv "$NEW" "$SPLASH_DIR"
+/bin/rm -rf "$OLD"
+"$SPLASH_DIR/splash" --version
 
 # Put `splash` on PATH for the terminal too, without replacing a splash the
 # user installed there themselves. Jane itself runs $SPLASH_DIR/splash.
 LINK="$BIN_DIR/splash"
 if [ ! -e "$LINK" ] && [ ! -L "$LINK" ]; then
-  mkdir -p "$BIN_DIR"
-  ln -s "$SPLASH_DIR/splash" "$LINK"
-elif [ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$SPLASH_DIR/splash" ]; then
+  /bin/mkdir -p "$BIN_DIR"
+  /bin/ln -s "$SPLASH_DIR/splash" "$LINK"
+elif [ -L "$LINK" ] && [ "$(/usr/bin/readlink "$LINK")" = "$SPLASH_DIR/splash" ]; then
   :
 else
   echo "Left your existing $LINK in place; Jane uses $SPLASH_DIR/splash."
 fi
-echo "Installed Splash $SPLASH_TAG in $SPLASH_DIR"
+echo "Installed Splash $SPLASH_VERSION in $SPLASH_DIR"
 "#;
 
 #[derive(Clone, Serialize)]
@@ -370,8 +382,9 @@ echo "Installed to $DEST/Ollama.app, starting it..."
         LocalTool::Splash if cfg!(target_os = "macos") => {
             let mut cmd = Command::new("/bin/bash");
             cmd.args(["-c", SPLASH_INSTALL_SCRIPT])
-                .env("SPLASH_REPO", SPLASH_REPO)
-                .env("SPLASH_TAG", SPLASH_PINNED_TAG)
+                .env("SPLASH_URL", splash_tarball_url())
+                .env("SPLASH_VERSION", SPLASH_VERSION)
+                .env("SPLASH_SHA256", SPLASH_TARBALL_SHA256)
                 .env("SPLASH_DIR", jane_splash_dir(home))
                 .env("BIN_DIR", home.join(".local").join("bin"));
             Ok(cmd)
@@ -1619,8 +1632,8 @@ mod tests {
             Some("0.5.4".into())
         );
         assert_eq!(
-            parse_version("splash 1.7.7-logprobs.1"),
-            Some("1.7.7-logprobs.1".into())
+            parse_version("splash 1.8.0"),
+            Some("1.8.0".into())
         );
     }
 
@@ -1661,14 +1674,27 @@ mod tests {
     }
 
     #[test]
-    fn splash_install_script_checks_prerequisites_before_cloning() {
+    fn splash_install_script_verifies_the_download_before_replacing_anything() {
         let script = SPLASH_INSTALL_SCRIPT;
-        let metal = script.find("xcrun -sdk macosx -f").unwrap();
-        let python = script.find("(3, 12) <= sys.version_info").unwrap();
-        let clone = script.find("git clone").unwrap();
-        assert!(metal < clone && python < clone);
+        let os_check = script.find("sw_vers -productVersion").unwrap();
+        let download = script.find("curl -fL").unwrap();
+        let checksum = script.find("shasum -a 256 -c").unwrap();
+        let unpack = script.find("tar -xzf").unwrap();
+        let replace = script.find(r#"/bin/mv "$NEW" "$SPLASH_DIR""#).unwrap();
+        assert!(os_check < download && download < checksum && checksum < unpack && unpack < replace);
+        // Nothing is built: no Xcode, git or system Python involved.
+        assert!(!script.contains("git clone") && !script.contains("make ") && !script.contains("xcrun"));
         // Never replaces a splash the user put in ~/.local/bin themselves.
         assert!(!script.contains("ln -sf"));
+    }
+
+    #[test]
+    fn splash_comes_from_the_official_release() {
+        let url = splash_tarball_url();
+        assert!(url.starts_with("https://github.com/incoai/splash/releases/download/"));
+        assert!(url.contains(SPLASH_VERSION));
+        assert_eq!(SPLASH_TARBALL_SHA256.len(), 64);
+        assert!(SPLASH_TARBALL_SHA256.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]

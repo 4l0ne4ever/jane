@@ -77,8 +77,6 @@
     "splashPortInUse": "Cổng {{port}} vừa bị ứng dụng khác chiếm trong lúc Splash khởi động. Bấm chạy lại, Jane sẽ tự chọn cổng trống.",
     "splashReleaseMemory": "Giải phóng RAM",
     "splashMemoryReleased": "Đã giải phóng bộ nhớ model trên Splash.",
-    "splashLogprobs": "Token logprobs",
-    "splashLogprobsDesc": "Lấy xác suất từng token từ Splash và hiển thị heatmap ngay dưới câu trả lời.",
     "addModels": "Thêm model vào runtime",
     "externalHeading": "Runtime khác",
     "builtIn": "Tích hợp",
@@ -93,10 +91,8 @@
     "ollamaSearching": "Đang tìm trong thư viện Ollama…",
     "ollamaNoMatch": "Không tìm thấy. Kiểm tra tên trên ollama.com/search.",
     "stillRunning": "{{name}} vẫn đang chạy. Có thể nó được khởi động bởi người dùng hoặc dịch vụ khác — hãy dừng ở đó.",
-    "splashNotPinned": "Splash {{version}} này không phải bản của Jane ({{tag}}) nên token logprobs có thể không hoạt động. Cài bản của Jane để dùng (cần Xcode và Python 3.12+).",
-    "splashInstallPinned": "Cài Splash của Jane",
-    "logprobsSummary": "{{count}} token · trung bình {{avg}}%",
-    "logprobsTruncated": "còn {{count}} token không được lưu"
+    "splashOutdated": "Splash {{version}} cũ hơn bản chính thức mới nhất ({{latest}}). Cập nhật để có các bản sửa lỗi và model mới.",
+    "splashUpdate": "Cập nhật lên {{latest}}"
   },
   "splash": {
     "title": "Đang khởi động Jane",
@@ -263,13 +259,13 @@
     "short": {
       "ollama": "Chạy model từ thư viện Ollama",
       "lmstudio": "LM Studio không cần app desktop (GGUF + MLX)",
-      "splash": "Engine Apple Silicon có DFlash2 & token logprobs",
+      "splash": "Engine Apple Silicon có DFlash2 speculative decoding",
       "hf": "Tải model từ Hugging Face"
     },
     "desc": {
       "ollama": "Chạy model ngay trên máy, tải model từ thư viện Ollama.",
       "lmstudio": "Bản dòng lệnh của LM Studio (llmster): không cần app desktop, chạy model GGUF và MLX (trên chip Apple).",
-      "splash": "Engine chạy local cho Apple Silicon (DFlash2 speculative decoding, Metal kernels và token logprobs).",
+      "splash": "Engine chạy local cho Apple Silicon (DFlash2 speculative decoding và Metal kernels).",
       "hf": "Lệnh `hf`: tải model và đăng nhập Hugging Face để tải model có giới hạn truy cập."
     },
     "optional": "Tuỳ chọn",

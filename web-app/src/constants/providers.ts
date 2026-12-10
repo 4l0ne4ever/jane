@@ -98,14 +98,14 @@ export const predefinedProviders = [
     active: true,
     api_key: '',
     base_url: 'http://127.0.0.1:8000/v1',
-    explore_models_url: 'https://github.com/4l0ne4ever/splashLogprob/tree/v1.7.7-logprobs.1#models',
+    explore_models_url: 'https://github.com/incoai/splash#models',
     provider: 'splash',
     settings: [
       {
         key: 'base-url',
         title: 'Base URL',
         description:
-          "Splash's OpenAI-compatible endpoint (Apple Silicon, DFlash2 speculative decoding + token logprobs). Start Splash or run `splash serve --model ...` and Jane discovers the served model automatically.",
+          "Splash's OpenAI-compatible endpoint (Apple Silicon, DFlash2 speculative decoding). Start Splash or run `splash serve --model ...` and Jane discovers the served model automatically.",
         controller_type: 'input',
         controller_props: {
           placeholder: 'http://127.0.0.1:8000/v1',

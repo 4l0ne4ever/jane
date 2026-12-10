@@ -77,8 +77,6 @@
     "splashPortInUse": "Port {{port}} was taken by another app while Splash was starting. Press Serve again and Jane picks a free port.",
     "splashReleaseMemory": "Release memory",
     "splashMemoryReleased": "Released Splash model memory.",
-    "splashLogprobs": "Token logprobs",
-    "splashLogprobsDesc": "Request per-token probabilities from Splash and show a heatmap under replies.",
     "addModels": "Add models to a runtime",
     "externalHeading": "Other runtimes",
     "builtIn": "Built in",
@@ -93,10 +91,8 @@
     "ollamaSearching": "Searching the Ollama library…",
     "ollamaNoMatch": "No match. Check the name on ollama.com/search.",
     "stillRunning": "{{name}} is still running. It may have been started by another user or service — stop it there.",
-    "splashNotPinned": "This Splash {{version}} is not Jane's build ({{tag}}), so token logprobs may not work. Install Jane's build to use them (needs Xcode and Python 3.12+).",
-    "splashInstallPinned": "Install Jane's Splash",
-    "logprobsSummary": "{{count}} tokens · avg {{avg}}%",
-    "logprobsTruncated": "{{count}} more not saved"
+    "splashOutdated": "Splash {{version}} is older than the latest official release ({{latest}}). Update to get its fixes and newer models.",
+    "splashUpdate": "Update to {{latest}}"
   },
   "splash": {
     "title": "Starting Jane",
@@ -263,13 +259,13 @@
     "short": {
       "ollama": "Runs models from the Ollama library",
       "lmstudio": "LM Studio without the desktop app (GGUF + MLX)",
-      "splash": "Apple Silicon engine with DFlash2 & token logprobs",
+      "splash": "Apple Silicon engine with DFlash2 speculative decoding",
       "hf": "Downloads models from Hugging Face"
     },
     "desc": {
       "ollama": "Runs models on this computer and pulls them from the Ollama library.",
       "lmstudio": "The command-line LM Studio daemon (llmster): no desktop app, runs GGUF and, on Apple Silicon, MLX models.",
-      "splash": "Apple Silicon local inference engine (DFlash2 speculative decoding, Metal kernels, and token logprobs).",
+      "splash": "Apple Silicon local inference engine (DFlash2 speculative decoding and Metal kernels).",
       "hf": "The `hf` command: downloads models and signs in to Hugging Face for gated models."
     },
     "optional": "Optional",

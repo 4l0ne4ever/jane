@@ -157,10 +157,10 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
       if (!get().tools[id]?.installed) {
         throw new Error('The installer finished, but the tool was not found afterwards.')
       }
-      // Splash's installer builds Jane's pinned copy; anything else found
-      // means Jane would keep using another Splash.
+      // Splash's installer puts the official release in Jane's own folder;
+      // anything else found means Jane would keep using another Splash.
       if (id === 'splash' && !get().tools.splash?.managed) {
-        throw new Error("The installer finished, but Jane's Splash build was not found afterwards.")
+        throw new Error('The installer finished, but the Splash it installed was not found afterwards.')
       }
       console.info(`[local-tools] install ${id}: done`)
       set((s) => ({

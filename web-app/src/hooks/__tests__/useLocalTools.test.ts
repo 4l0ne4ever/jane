@@ -188,7 +188,7 @@ describe('useLocalTools', () => {
     }
   })
 
-  it("rejects a Splash install that did not leave Jane's own build", async () => {
+  it("rejects a Splash install that did not leave Jane's own copy", async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === 'install_local_tool'
         ? Promise.resolve()
@@ -199,7 +199,7 @@ describe('useLocalTools', () => {
     await useLocalTools.getState().install('splash')
     const job = useLocalTools.getState().installs.splash!
     expect(job.state).toBe('error')
-    expect(job.error).toMatch(/Jane's Splash build/)
+    expect(job.error).toMatch(/Splash it installed was not found/)
   })
 
   it('accepts a Splash install once the pinned build is found, without waiting for a server', async () => {
