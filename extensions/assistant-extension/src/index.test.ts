@@ -83,7 +83,7 @@ function readAssistant(id: string): Record<string, unknown> {
 
 const assistant = (fields: Partial<Assistant>) => fields as Assistant
 
-const DEFAULT_PARAMETERS = {
+const LEGACY_PARAMETERS = {
   temperature: 0.7,
   top_k: 20,
   top_p: 0.8,
@@ -125,15 +125,15 @@ describe('activate', () => {
 
   it('records the current migration version', async () => {
     await activated()
-    expect(files.get(VERSION_FILE)).toBe('3')
+    expect(files.get(VERSION_FILE)).toBe('4')
   })
 
-  it('seeds the default assistant with parameters when none are persisted', async () => {
+  it('seeds the default assistant without sampling parameters', async () => {
     await activated()
     const seeded = readAssistant('jan')
     expect(seeded.name).toBe('Jane')
     expect(seeded.avatar).toBe('\u{1F44B}')
-    expect(seeded.parameters).toEqual(DEFAULT_PARAMETERS)
+    expect(seeded.parameters).toEqual({})
   })
 
   it('does not overwrite an existing persisted assistant', async () => {
@@ -215,7 +215,7 @@ describe('deleteAssistant', () => {
 })
 
 describe('migrations', () => {
-  it('v1 -> v3 carry the legacy instruction prefix through to the plain default', async () => {
+  it('v1 -> v4 carry the legacy instruction prefix through to the plain default', async () => {
     seedAssistant('a', {
       id: 'a',
       instructions: 'You are a helpful AI assistant. Be concise.',
@@ -224,10 +224,11 @@ describe('migrations', () => {
     await activated()
     const migrated = readAssistant('a')
     expect(migrated.instructions).toBe(instructions)
-    expect(migrated.parameters).toEqual(DEFAULT_PARAMETERS)
+    // v2 added the legacy parameters; v4 clears them again.
+    expect(migrated.parameters).toEqual({})
   })
 
-  it('v2 adds default parameters; v3 then strips the identity preamble it added', async () => {
+  it('v2 adds default parameters; v3 strips the preamble and v4 the parameters it added', async () => {
     seedAssistant('b', {
       id: 'b',
       instructions: 'You are Jan, a helpful AI assistant. old body',
@@ -237,7 +238,7 @@ describe('migrations', () => {
     const migrated = readAssistant('b')
     expect(migrated.instructions).toBe(instructions)
     expect(migrated.instructions).not.toContain('Menlo Research')
-    expect(migrated.parameters).toEqual(DEFAULT_PARAMETERS)
+    expect(migrated.parameters).toEqual({})
   })
 
   it('v3 strips the identity preamble when instructions match the verbatim v2 default', async () => {
@@ -259,7 +260,7 @@ describe('migrations', () => {
 
   it('does not re-run migrations when already at the current version', async () => {
     dirs.add(ROOT)
-    files.set(VERSION_FILE, '3')
+    files.set(VERSION_FILE, '4')
     seedAssistant('e', {
       id: 'e',
       instructions: 'You are a helpful AI assistant. legacy',
@@ -274,6 +275,31 @@ describe('migrations', () => {
     dirs.add(ROOT)
     files.set(VERSION_FILE, 'garbage')
     await activated()
-    expect(files.get(VERSION_FILE)).toBe('3')
+    expect(files.get(VERSION_FILE)).toBe('4')
+  })
+
+  it('v4 clears the legacy seeded sampling parameters', async () => {
+    dirs.add(ROOT)
+    files.set(VERSION_FILE, '3')
+    seedAssistant('jan', { id: 'jan', instructions: 'x', parameters: LEGACY_PARAMETERS })
+    await activated()
+    expect(readAssistant('jan').parameters).toEqual({})
+    expect(readAssistant('jan').instructions).toBe('x')
+    expect(files.get(VERSION_FILE)).toBe('4')
+  })
+
+  it('v4 keeps parameters a user changed or added to', async () => {
+    dirs.add(ROOT)
+    files.set(VERSION_FILE, '3')
+    const changed = { ...LEGACY_PARAMETERS, temperature: 0.6 }
+    const added = { ...LEGACY_PARAMETERS, presence_penalty: 1.5 }
+    const fewer = { temperature: 0.7, top_p: 0.8 }
+    seedAssistant('changed', { id: 'changed', parameters: changed })
+    seedAssistant('added', { id: 'added', parameters: added })
+    seedAssistant('fewer', { id: 'fewer', parameters: fewer })
+    await activated()
+    expect(readAssistant('changed').parameters).toEqual(changed)
+    expect(readAssistant('added').parameters).toEqual(added)
+    expect(readAssistant('fewer').parameters).toEqual(fewer)
   })
 })

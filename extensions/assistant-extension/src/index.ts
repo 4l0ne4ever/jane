@@ -9,6 +9,25 @@ import {
 const V2_IDENTITY_LINE =
   'You are Jan, a helpful AI assistant who assists users with their requests. Jan is trained by Menlo Research (https://www.menlo.ai).'
 
+/** The sampling parameters versions before migration v4 seeded. */
+export const LEGACY_DEFAULT_PARAMETERS: Readonly<Record<string, number>> = {
+  temperature: 0.7,
+  top_k: 20,
+  top_p: 0.8,
+  repeat_penalty: 1.12,
+}
+
+/** Whether `parameters` are exactly the legacy seeded defaults, nothing more. */
+export function isLegacyDefaultParameters(parameters: unknown): boolean {
+  if (!parameters || typeof parameters !== 'object') return false
+  const entries = Object.entries(parameters as Record<string, unknown>)
+  const legacy = Object.entries(LEGACY_DEFAULT_PARAMETERS)
+  return (
+    entries.length === legacy.length &&
+    legacy.every(([k, v]) => (parameters as Record<string, unknown>)[k] === v)
+  )
+}
+
 /**
  * Runs the assistant migrations, seeds the default assistant on first run and
  * provides the Assistants service.
@@ -23,7 +42,7 @@ export async function activate(ctx: InternalExtensionContext): Promise<void> {
 
 /** Assistants stored as `file://assistants/<id>/assistant.json`. */
 class Assistants implements AssistantService {
-  private readonly CURRENT_MIGRATION_VERSION = 3
+  private readonly CURRENT_MIGRATION_VERSION = 4
   private readonly MIGRATION_FILE = 'file://assistants/.migration_version'
   private readonly fs: InternalExtensionContext['internal']['fs']
   private readonly log: InternalExtensionContext['log']
@@ -44,17 +63,12 @@ class Assistants implements AssistantService {
 
     const assistants = await this.readAssistantsFromDisk()
     if (assistants.length === 0) {
-      // Add default parameters when creating the assistant
-      const assistantWithParams = {
+      // No sampling parameters: each engine then uses the ones the model's
+      // publisher recommends (see migrateDropLegacyDefaultParameters).
+      await this.createAssistant({
         ...this.defaultAssistant,
-        parameters: {
-          temperature: 0.7,
-          top_k: 20,
-          top_p: 0.8,
-          repeat_penalty: 1.12,
-        },
-      }
-      await this.createAssistant(assistantWithParams as Assistant)
+        parameters: {},
+      } as Assistant)
     }
   }
 
@@ -107,6 +121,12 @@ class Assistants implements AssistantService {
       this.log.info('Running migration v3: Strip identity preamble from default assistant')
       await this.migrateStripIdentityPreamble()
       await this.saveMigrationVersion(3)
+    }
+
+    if (currentVersion < 4) {
+      this.log.info('Running migration v4: Drop the legacy default sampling parameters')
+      await this.migrateDropLegacyDefaultParameters()
+      await this.saveMigrationVersion(4)
     }
 
     this.log.info(
@@ -224,6 +244,38 @@ Current date: {{current_date}}`
         } catch (error) {
           this.log.error(`Failed to migrate assistant ${assistant.id}:`, error)
         }
+      }
+    }
+  }
+
+  /**
+   * Migration v4: Clear the sampling parameters earlier versions seeded into
+   * every assistant (temperature 0.7, top_p 0.8, top_k 20, repeat_penalty
+   * 1.12). They are Qwen's settings for replies *without* thinking, and they
+   * went out with every request, overriding what each engine and model
+   * recommends: thinking models then loop in their reasoning (presence
+   * penalty off, low temperature) and never answer. Only an exact match is
+   * cleared, so parameters a user chose stay.
+   */
+  private async migrateDropLegacyDefaultParameters(): Promise<void> {
+    if (!(await this.fs.existsSync('file://assistants'))) {
+      return
+    }
+    for (const assistant of await this.getAssistants()) {
+      if (!isLegacyDefaultParameters(assistant.parameters)) continue
+      const assistantPath = await joinPath([
+        'file://assistants',
+        assistant.id,
+        'assistant.json',
+      ])
+      try {
+        await this.fs.writeFileSync(
+          assistantPath,
+          JSON.stringify({ ...assistant, parameters: {} }, null, 2)
+        )
+        this.log.info(`Cleared legacy sampling parameters of assistant: ${assistant.id}`)
+      } catch (error) {
+        this.log.error(`Failed to migrate assistant ${assistant.id}:`, error)
       }
     }
   }
