@@ -315,6 +315,41 @@ describe('DefaultModelsService', () => {
       expect(result.quants[2].file_size).toBe('Unknown size')
     })
 
+    it('offers a GGUF split across files once, by its first part, with every part counted', () => {
+      const GB = 1024 ** 3
+      const repo = {
+        ...baseRepo,
+        author: 'org',
+        modelId: 'org/Big-GGUF',
+        siblings: [
+          { rfilename: 'Big-Q5_K_M-00002-of-00002.gguf', size: 15 * GB, blobId: 'b2' },
+          { rfilename: 'Big-Q5_K_M-00001-of-00002.gguf', size: 10 * GB, blobId: 'b1' },
+          { rfilename: 'Q8/Big-Q8_0-00001-of-00002.gguf', size: 20 * GB, blobId: 'b3' },
+          { rfilename: 'Q8/Big-Q8_0-00002-of-00002.gguf', blobId: 'b4' },
+          { rfilename: 'Big-Q4_K_M.gguf', size: 8 * GB, blobId: 'b5' },
+          { rfilename: 'mmproj-F16.gguf', size: GB, blobId: 'b6' },
+          { rfilename: 'Big-LoRA.gguf', size: 100 * 1024 ** 2, blobId: 'b7' },
+          { rfilename: 'Big-Repair-LoRA-F16.gguf', size: 1024, blobId: 'b8' },
+        ],
+      }
+      const result = modelsService.convertHfRepoToCatalogModel(repo as any)
+      expect(result.quants.map((q) => q.model_id)).toEqual([
+        'org/Big-Q5_K_M',
+        'org/Q8/Big-Q8_0',
+        'org/Big-Q4_K_M',
+      ])
+      const [q5, q8, q4] = result.quants
+      expect(q5.path).toBe(
+        'https://huggingface.co/org/Big-GGUF/resolve/main/Big-Q5_K_M-00001-of-00002.gguf'
+      )
+      expect(q5.size_bytes).toBe(25 * GB)
+      expect(q5.file_size).toBe('25.0 GB')
+      // A part of unknown size leaves the total unknown, not too small.
+      expect(q8.size_bytes).toBeUndefined()
+      expect(q4.size_bytes).toBe(8 * GB)
+      expect(result.num_mmproj).toBe(1)
+    })
+
     it('should handle case-insensitive GGUF matching', () => {
       const repo = {
         ...baseRepo,

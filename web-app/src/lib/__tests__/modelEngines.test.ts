@@ -118,6 +118,16 @@ describe('splashModelName', () => {
     ).toBe('unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M')
   })
 
+  it('names a split GGUF once for all its parts', () => {
+    expect(
+      splashModelName(
+        'AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF',
+        'gguf',
+        'Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf'
+      )
+    ).toBe('AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:AD-IQ3_S')
+  })
+
   it("falls back to the file's quantization ending", () => {
     expect(splashModelName('mradermacher/Flint-i1-GGUF', 'gguf', 'Flint.i1-Q4_K_M.gguf')).toBe(
       'mradermacher/Flint-i1-GGUF:Q4_K_M'

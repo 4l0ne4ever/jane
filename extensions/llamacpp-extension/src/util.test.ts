@@ -10,6 +10,7 @@ import {
   getProxyConfig,
   truncateToTokenBudget,
   fileName,
+  splitGgufDownload,
   splitGgufSiblings,
 } from './util'
 import { getBackendSetting } from './backend-settings'
@@ -801,5 +802,22 @@ describe('splitGgufSiblings', () => {
   it('ignores whole files and later parts', () => {
     expect(splitGgufSiblings('/m/Small.gguf')).toEqual([])
     expect(splitGgufSiblings('/m/Big-00002-of-00003.gguf')).toEqual([])
+  })
+})
+
+describe('splitGgufDownload', () => {
+  const base = 'https://huggingface.co/org/Big-GGUF/resolve/main'
+  it('lists every part of a split model under its own name', () => {
+    expect(splitGgufDownload(`${base}/Q8/Big-Q8_0-00001-of-00003.gguf`)).toEqual([
+      { url: `${base}/Q8/Big-Q8_0-00001-of-00003.gguf`, name: 'Big-Q8_0-00001-of-00003.gguf' },
+      { url: `${base}/Q8/Big-Q8_0-00002-of-00003.gguf`, name: 'Big-Q8_0-00002-of-00003.gguf' },
+      { url: `${base}/Q8/Big-Q8_0-00003-of-00003.gguf`, name: 'Big-Q8_0-00003-of-00003.gguf' },
+    ])
+  })
+  it('leaves single files, later parts and local paths alone', () => {
+    expect(splitGgufDownload(`${base}/Big-Q4_K_M.gguf`)).toBeUndefined()
+    expect(splitGgufDownload(`${base}/Big-00002-of-00002.gguf`)).toBeUndefined()
+    expect(splitGgufDownload('/models/Big-00001-of-00002.gguf')).toBeUndefined()
+    expect(splitGgufDownload(`${base}/Big%20x-00001-of-00002.gguf`)).toBeUndefined()
   })
 })

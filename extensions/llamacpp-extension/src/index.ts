@@ -53,6 +53,7 @@ import {
  getDefaultEmbeddingModelId,
  setDefaultEmbeddingModelId,
  fileName,
+ splitGgufDownload,
  splitGgufSiblings,
  type EmbedBatchResult,
 } from './util'
@@ -1981,7 +1982,28 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
    return path
   }
 
-  let modelPath = await maybeDownload(opts.modelPath, 'model.gguf')
+  // A GGUF split across files (`-00001-of-0000N.gguf`): llama.cpp finds the
+  // other parts by their names next to the first, so every part is fetched
+  // under its own name, never `model.gguf`.
+  const splitParts = splitGgufDownload(opts.modelPath)
+  let modelPath: string
+  if (splitParts) {
+   const proxy = await getProxyConfig()
+   modelPath = `${modelDir}/${splitParts[0].name}`
+   splitParts.forEach((part, i) => {
+    downloadItems.push({
+     url: part.url,
+     save_path: `${modelDir}/${part.name}`,
+     proxy,
+     // The checks the caller has are the first part's.
+     sha256: i === 0 ? opts.modelSha256 : undefined,
+     size: i === 0 ? opts.modelSize : undefined,
+     model_id: modelId,
+    })
+   })
+  } else {
+   modelPath = await maybeDownload(opts.modelPath, 'model.gguf')
+  }
   let mmprojPath = opts.mmprojPath
    ? await maybeDownload(opts.mmprojPath, 'mmproj.gguf')
    : undefined
@@ -2157,7 +2179,10 @@ export default class llamacpp_extension extends AIEngine implements EmbeddingEng
   if (opts.name?.trim()) {
    resolvedName = opts.name.trim()
   } else if (!resolvedName) {
-   resolvedName = fileName(opts.modelPath).replace(/\.gguf$/i, '') || modelId
+   resolvedName =
+    fileName(opts.modelPath)
+     .replace(/\.gguf$/i, '')
+     .replace(/-\d{5}-of-\d{5}$/i, '') || modelId
   }
 
   // TODO: add updateModelConfig() method

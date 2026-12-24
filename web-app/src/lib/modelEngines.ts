@@ -187,7 +187,12 @@ export function splashModelName(repoId: string, format: WeightFormat, fileName?:
  * `UD-Q4_K_M`), else the file's quantization ending.
  */
 export function ggufVariantTag(repoId: string, fileName: string): string {
-  const stem = fileName.split('/').pop()!.replace(/\.gguf$/i, '')
+  // A split model is named once for all its parts, without `-00001-of-00002`.
+  const stem = fileName
+    .split('/')
+    .pop()!
+    .replace(/\.gguf$/i, '')
+    .replace(/-\d{5}-of-\d{5}$/i, '')
   const repoName = repoId.split('/').pop() ?? ''
   const base = repoName.replace(/-GGUF$/i, '')
   // Splash's select_gguf: what follows the model name the files share

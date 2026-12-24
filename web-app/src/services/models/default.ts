@@ -157,26 +157,57 @@ export class DefaultModelsService implements ModelsService {
       ) || []
 
     // Separate regular GGUF files from mmproj files
+    // LoRA adapters are GGUF files too, but no model on their own.
+    const isLora = (name: string) => /(^|[^a-z])lora([^a-z]|$)/i.test(name)
     const regularGgufFiles = ggufFiles.filter(
-      (file) => !file.rfilename.toLowerCase().includes('mmproj')
+      (file) =>
+        !file.rfilename.toLowerCase().includes('mmproj') &&
+        !isLora(file.rfilename.split('/').pop() ?? file.rfilename)
     )
 
     const mmprojFiles = ggufFiles.filter((file) =>
       file.rfilename.toLowerCase().includes('mmproj')
     )
 
-    // Convert regular GGUF files to quants format
-    const quants = regularGgufFiles.map((file) => {
-      // Generate model_id from filename (remove .gguf extension, case-insensitive)
-      const modelId = file.rfilename.replace(/\.gguf$/i, '')
+    // A GGUF split across files (`-00001-of-00003.gguf`) is one model: it is
+    // offered once, by its first part (the download fetches the rest), with
+    // the size of all its parts. Alone, any part is unusable.
+    const SPLIT_PART = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/i
+    const fileBytes = (file: (typeof regularGgufFiles)[number]) =>
+      file.lfs?.size ?? file.size
+    const splitTotals = new Map<string, number | undefined>()
+    for (const file of regularGgufFiles) {
+      const m = SPLIT_PART.exec(file.rfilename)
+      if (!m) continue
+      const key = `${m[1]}|${m[3]}`
+      const prev = splitTotals.has(key) ? splitTotals.get(key) : 0
+      const bytes = fileBytes(file)
+      splitTotals.set(
+        key,
+        prev === undefined || bytes === undefined ? undefined : prev + bytes
+      )
+    }
 
-      return {
-        model_id: `${repo.author}/${sanitizeModelId(modelId)}`,
-        path: `https://huggingface.co/${repo.modelId}/resolve/main/${file.rfilename}`,
-        file_size: formatFileSize(file.size),
-        size_bytes: file.lfs?.size ?? file.size,
-        sha256: file.lfs?.sha256,
-      }
+    // Convert regular GGUF files to quants format
+    const quants = regularGgufFiles.flatMap((file) => {
+      const split = SPLIT_PART.exec(file.rfilename)
+      if (split && Number(split[2]) !== 1) return []
+      // Generate model_id from filename (remove .gguf extension and a split
+      // model's part number, case-insensitive)
+      const modelId = split ? split[1] : file.rfilename.replace(/\.gguf$/i, '')
+      const sizeBytes = split
+        ? splitTotals.get(`${split[1]}|${split[3]}`)
+        : fileBytes(file)
+
+      return [
+        {
+          model_id: `${repo.author}/${sanitizeModelId(modelId)}`,
+          path: `https://huggingface.co/${repo.modelId}/resolve/main/${file.rfilename}`,
+          file_size: formatFileSize(sizeBytes),
+          size_bytes: sizeBytes,
+          sha256: file.lfs?.sha256,
+        },
+      ]
     })
 
     // Convert mmproj files to mmproj_models format

@@ -427,6 +427,11 @@ pub(crate) fn imported_paths(jane_data: &Path) -> HashSet<PathBuf> {
                 }
                 out.insert(c);
             }
+            // A vision model's projector is Jane's too: other engines are
+            // handed it along with the weights.
+            if let Some(c) = cfg.mmproj_path.and_then(|p| p.canonicalize().ok()) {
+                out.insert(c);
+            }
         }
     }
     out
@@ -998,6 +1003,26 @@ mod tests {
         assert_eq!(dirs, vec![yml.parent().unwrap().to_path_buf()]);
         assert!(imported_paths(&jane).contains(&external.canonicalize().unwrap()));
         assert!(imported_sizes(&jane).contains(&2000));
+    }
+
+    #[test]
+    fn a_vision_models_projector_is_jane_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let jane = dir.path().join("Jane/data");
+        let model_dir = jane.join("llamacpp/models/org/Vision-GGUF");
+        gguf(&model_dir.join("model.gguf"), 10, 2000);
+        gguf(&model_dir.join("mmproj.gguf"), 5, 900);
+        fs::write(
+            model_dir.join("model.yml"),
+            "model_path: llamacpp/models/org/Vision-GGUF/model.gguf\n\
+             mmproj_path: llamacpp/models/org/Vision-GGUF/mmproj.gguf\n",
+        )
+        .unwrap();
+        let known = imported_paths(&jane);
+        assert!(known.contains(&model_dir.join("model.gguf").canonicalize().unwrap()));
+        assert!(known.contains(&model_dir.join("mmproj.gguf").canonicalize().unwrap()));
+        // The projector is not a model of its own: sizes stay the weights'.
+        assert!(!imported_sizes(&jane).contains(&900));
     }
 
     #[test]

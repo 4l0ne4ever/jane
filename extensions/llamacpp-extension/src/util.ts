@@ -41,6 +41,22 @@ export function splitGgufSiblings(path: string): string[] {
   return out
 }
 
+/**
+ * The parts to download for the first part of a GGUF split across files
+ * (`https://…/Name-00001-of-00003.gguf`), each with the file name it must keep:
+ * llama.cpp finds the other parts by their names next to the first. Undefined
+ * for any other path, or a name that is not a plain file name.
+ */
+export function splitGgufDownload(
+  url: string
+): Array<{ url: string; name: string }> | undefined {
+  if (!url.startsWith('https://')) return undefined
+  const rest = splitGgufSiblings(url)
+  if (rest.length === 0) return undefined
+  const parts = [url, ...rest].map((u) => ({ url: u, name: fileName(u) }))
+  return parts.every((p) => /^[\w.-]+\.gguf$/i.test(p.name)) ? parts : undefined
+}
+
 export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
 }
