@@ -3,7 +3,9 @@ import { OLLAMA_DEFAULT_CONTEXT, ollamaServedContext } from '@/lib/localRuntimes
 import { runtimeHost, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import {
   convertToModelMessages,
+  generateText,
   streamText,
+  type ModelMessage,
   type ChatRequestOptions,
   type ChatTransport,
   type LanguageModel,
@@ -15,6 +17,8 @@ import {
   lastAssistantMessageIsCompleteWithToolCalls,
 } from 'ai'
 import { repairToolArgs } from './toolCallRepair'
+import { toast } from 'sonner'
+import i18n from '@/i18n/setup'
 import {
   encodeMcpToolImages,
   hasToolImageSentinel,
@@ -65,6 +69,17 @@ import {
   estimateTokens,
   type ContextManagerConfig,
 } from './context-manager'
+import {
+  SUMMARIZE_INSTRUCTION,
+  applyStoredSummary,
+  cleanSummary,
+  isSummaryMessage,
+  loadLongChatSummary,
+  planLongChatCut,
+  saveLongChatSummary,
+  summaryMessages,
+  LONG_CHAT_TOKENS,
+} from './longChatCompaction'
 import { mcpOrchestrator } from '@/lib/mcp-orchestrator'
 import { isRouterModelSelectable } from '@/lib/mcp-router-model-filter'
 import {
@@ -1131,6 +1146,94 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
    * and throw a cryptic Jinja error. Fail early with a clear message when
    * deletion/eviction has left no real user turn to respond to.
    */
+  /** The chat as the model receives it, attachments and tool images encoded. */
+  protected async toModelMessages(
+    messages: UIMessage[],
+    modelSupportsVision: boolean
+  ): Promise<ModelMessage[]> {
+    return convertToModelMessages(
+      coalesceMessagesForAlternation(
+        fillMissingToolInputs(
+          resolveOrphanToolCalls(
+            this.encodeVideoAttachments(
+              this.encodeAudioAttachments(
+                stripUnsupportedImageParts(
+                  encodeMcpToolImages(this.mapUserInlineAttachments(messages)),
+                  modelSupportsVision
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  }
+
+  /**
+   * A chat past LONG_CHAT_TOKENS with its oldest turns replaced by a summary
+   * (see longChatCompaction). The summary this thread already has is reused
+   * while the chat stays under the threshold with it; a new one is asked of
+   * the model with the conversation sent as it is for chatting (the same
+   * system prompt and tools), so the engine reads it from its prompt cache.
+   * Any failure leaves the chat as it was.
+   */
+  protected async compactLongChat(
+    messages: UIMessage[],
+    threadId: string | undefined,
+    opts: {
+      system?: string
+      vision: boolean
+      tools?: Record<string, Tool>
+      providerOptions?: Parameters<typeof generateText>[0]['providerOptions']
+      abortSignal?: AbortSignal
+    }
+  ): Promise<UIMessage[]> {
+    const stored = loadLongChatSummary(threadId)
+    const base = applyStoredSummary(messages, stored) ?? messages
+    const cut = planLongChatCut(base)
+    if (cut === null || !this.model) return base
+    const covered = base.slice(0, cut)
+    const upTo = [...covered].reverse().find((m) => !isSummaryMessage(m))
+    if (!upTo) return base
+    const t = i18n.t.bind(i18n)
+    const toastId = `long-chat-${threadId ?? 'chat'}`
+    toast.loading(t('jane:longChat.compacting'), {
+      id: toastId,
+      description: t('jane:longChat.compactingHint', {
+        tokens: Math.round(LONG_CHAT_TOKENS / 1000),
+      }),
+    })
+    try {
+      const { text } = await generateText({
+        model: this.model,
+        system: opts.system,
+        messages: [
+          ...(await this.toModelMessages(covered, opts.vision)),
+          { role: 'user', content: SUMMARIZE_INSTRUCTION },
+        ],
+        ...(opts.tools ? { tools: opts.tools, toolChoice: 'none' as const } : {}),
+        ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
+        maxOutputTokens: 4096,
+        maxRetries: 0,
+        abortSignal: opts.abortSignal,
+      })
+      const summary = cleanSummary(text)
+      if (!summary) throw new Error('empty summary')
+      const next = { upToId: upTo.id, summary }
+      saveLongChatSummary(threadId, next)
+      toast.success(t('jane:longChat.compacted'), { id: toastId })
+      return [...summaryMessages(next), ...base.slice(cut)]
+    } catch (error) {
+      if (opts.abortSignal?.aborted) {
+        toast.dismiss(toastId)
+        throw error
+      }
+      console.warn('[long-chat] summarizing failed, sending the chat as it is:', error)
+      toast.error(t('jane:longChat.failed'), { id: toastId })
+      return base
+    }
+  }
+
   protected assertSendable(messages: UIMessage[]): void {
     if (!hasGenuineUserQuery(messages)) {
       throw new Error(
@@ -1683,7 +1786,22 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       inferenceParams.auto_compact === true ||
       inferenceParams.auto_compact === 'true'
 
-    let effectiveMessages = messagesToConvert
+    // Past LONG_CHAT_TOKENS a chat is summarized whatever the window, so a
+    // cache miss never means re-reading hundreds of thousands of tokens.
+    let effectiveMessages =
+      autoCompact && this.model
+        ? await this.compactLongChat(messagesToConvert, threadId, {
+            system: effectiveSystem,
+            vision: selectedModel?.capabilities?.includes('vision') ?? false,
+            tools:
+              Object.keys(this.tools).length > 0 &&
+              (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools)
+                ? this.tools
+                : undefined,
+            providerOptions: buildReasoningProviderOptions(providerId, selectedModel),
+            abortSignal: options.abortSignal,
+          })
+        : messagesToConvert
     if (maxContextTokens > 0) {
       const contextConfig: ContextManagerConfig = {
         maxContextTokens,
@@ -1698,7 +1816,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         : 0
       if (autoCompact && !contextShiftEnabled && this.model) {
         const compactResult = await compactMessages(
-          messagesToConvert,
+          effectiveMessages,
           contextConfig,
           this.model,
           systemPromptTokens
@@ -1712,7 +1830,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         }
       } else {
         const trimResult = trimMessages(
-          messagesToConvert,
+          effectiveMessages,
           contextConfig,
           systemPromptTokens
         )
@@ -1732,23 +1850,9 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
     const modelSupportsVision =
       selectedModel?.capabilities?.includes('vision') ?? false
-    const convertedMessages = await convertToModelMessages(
-      coalesceMessagesForAlternation(
-        fillMissingToolInputs(
-          resolveOrphanToolCalls(
-            this.encodeVideoAttachments(
-              this.encodeAudioAttachments(
-                stripUnsupportedImageParts(
-                  encodeMcpToolImages(
-                    this.mapUserInlineAttachments(effectiveMessages)
-                  ),
-                  modelSupportsVision
-                )
-              )
-            )
-          )
-        )
-      )
+    const convertedMessages = await this.toModelMessages(
+      effectiveMessages,
+      modelSupportsVision
     )
     // Anthropic, Gemini and OpenAI Responses build their own request, so a tool
     // image sentinel would reach them as text; the others decode it in the fetch.

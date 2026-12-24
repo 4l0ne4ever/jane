@@ -393,5 +393,11 @@
     "inEngine": "In {{engine}}",
     "noOtherEngine": "No other engine on this computer can run this model.",
     "splashDraft": "Downloading Splash's speed-up draft for this model family ({{size}}), once. Splash starts when it is done."
+  },
+  "longChat": {
+    "compacting": "Compacting the conversation…",
+    "compactingHint": "It is past {{tokens}}K tokens: Jane summarizes its oldest turns so the model answers quickly again.",
+    "compacted": "Conversation compacted: older turns are now a summary.",
+    "failed": "Could not compact the conversation; it was sent in full."
   }
 }

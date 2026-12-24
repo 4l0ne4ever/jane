@@ -393,5 +393,11 @@
     "inEngine": "Có trong {{engine}}",
     "noOtherEngine": "Không có engine nào khác trên máy chạy được model này.",
     "splashDraft": "Đang tải bản nháp tăng tốc của Splash cho dòng model này ({{size}}), chỉ một lần. Tải xong Splash sẽ tự chạy."
+  },
+  "longChat": {
+    "compacting": "Đang thu gọn cuộc trò chuyện…",
+    "compactingHint": "Cuộc trò chuyện đã quá {{tokens}}K token: Jane tóm tắt các lượt cũ nhất để model trả lời nhanh trở lại.",
+    "compacted": "Đã thu gọn cuộc trò chuyện: các lượt cũ giờ là một bản tóm tắt.",
+    "failed": "Không thu gọn được cuộc trò chuyện; đã gửi đầy đủ."
   }
 }
