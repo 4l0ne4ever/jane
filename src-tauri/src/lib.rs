@@ -497,6 +497,7 @@ pub fn run() {
         core::local_tools::commands::start_local_tool,
         core::local_tools::commands::stop_local_tool,
         core::local_tools::commands::serve_splash_model,
+        core::local_tools::commands::splash_start_status,
         core::local_tools::commands::find_free_local_port,
         core::local_tools::engines::locate_model_copies,
         core::local_tools::engines::allow_located_model,

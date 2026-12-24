@@ -582,6 +582,25 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   )
 }
 
+/** A running job's status: bytes where it counts them, Splash's phase too. */
+function jobStatusText(job: DownloadJob, t: (key: string) => string): string {
+  const p = job.progress
+  const phase =
+    job.runtime === 'splash' && p?.status?.startsWith('splash.')
+      ? t(`jane:runtimes.${p.status}`)
+      : undefined
+  const counted =
+    p?.totalBytes && p.status === 'splash.warming'
+      ? `${p.completedBytes} / ${p.totalBytes}`
+      : p?.totalBytes
+        ? `${formatBytes(p.completedBytes)} / ${formatBytes(p.totalBytes)}`
+        : p?.status === 'splash.downloading' && p.completedBytes > 0
+          ? formatBytes(p.completedBytes)
+          : undefined
+  if (phase) return counted ? `${phase} · ${counted}` : phase
+  return counted ?? (p?.status || t('jane:runtimes.downloading'))
+}
+
 function DownloadsPanel() {
   const { t } = useTranslation()
   const jobs = useLocalRuntimes((s) => s.jobs)
@@ -602,10 +621,7 @@ function DownloadsPanel() {
                 {job.label}
               </span>
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                {job.state === 'running' &&
-                  (job.progress?.totalBytes
-                    ? `${formatBytes(job.progress.completedBytes)} / ${formatBytes(job.progress.totalBytes)}`
-                    : job.progress?.status || t('jane:runtimes.downloading'))}
+                {job.state === 'running' && jobStatusText(job, t)}
                 {job.state === 'done' && t('jane:runtimes.done')}
                 {job.state === 'cancelled' && t('jane:runtimes.cancelled')}
                 {job.state === 'error' && (

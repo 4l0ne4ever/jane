@@ -835,6 +835,12 @@ pub async fn serve_splash_model<R: Runtime>(
                 .ok()
                 .and_then(|t| t.iter().rev().find(|l| !l.trim().is_empty()).cloned())
                 .unwrap_or_default();
+            // A click while this very model is still starting (Splash may be
+            // fetching its weights for minutes) is no failure: it is running.
+            if splash_already_serving(&detail, trimmed, port) {
+                log::info!("local tools: splash is already starting {trimmed}");
+                return Ok(());
+            }
             let code = match status {
                 Ok(s) => s
                     .code()
@@ -863,6 +869,144 @@ pub async fn serve_splash_model<R: Runtime>(
             Ok(())
         }
     }
+}
+
+/// Where a Splash start is: its serve record's phase and the bytes of the
+/// model's Hugging Face cache, which grow while Splash downloads it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SplashStartStatus {
+    /// `starting` (which downloads the model), `loading`, `warming`,
+    /// `ready`, `recovering` or `failed`; None before Splash records one.
+    pub phase: Option<String>,
+    /// Whether the process the record names still runs.
+    pub alive: bool,
+    /// The failure a `failed` record words.
+    pub failure: Option<String>,
+    /// Warm-up steps done and of all, while `warming`.
+    pub warmup: Option<(u64, u64)>,
+    /// Bytes of `owner/repo` in the Hugging Face cache (blobs, partial ones
+    /// included), when a repository was named.
+    pub cached_bytes: Option<u64>,
+}
+
+/// Splash's serve records: `~/Library/Application Support/Splash/runtime`,
+/// which `SPLASH_DATA_DIR` never moves.
+fn splash_runtime_dir(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Splash/runtime")
+}
+
+/// A serve record (`{"pid":1,"phase":"warming","warmup":{…}}`) in
+/// [`SplashStartStatus`]'s words, `alive` left to the caller.
+fn parse_serve_record(text: &str) -> Option<(u32, SplashStartStatus)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+    let phase = v.get("phase").and_then(|p| p.as_str()).map(str::to_string);
+    let failure = v.get("failure").map(|f| {
+        f.get("message")
+            .and_then(|m| m.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| f.to_string())
+    });
+    let warmup = v.get("warmup").and_then(|w| {
+        Some((w.get("steps_done")?.as_u64()?, w.get("steps")?.as_u64()?))
+    });
+    Some((
+        pid,
+        SplashStartStatus { phase, alive: false, failure, warmup, cached_bytes: None },
+    ))
+}
+
+/// Bytes of a repository's blobs in the Hugging Face cache, `.incomplete`
+/// downloads included; None for a name that is not `owner/repo`.
+fn hf_repo_cached_bytes(hub: &Path, repo_id: &str) -> Option<u64> {
+    let (owner, repo) = repo_id.split_once('/')?;
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !plain(owner) || !plain(repo) {
+        return None;
+    }
+    let blobs = hub.join(format!("models--{owner}--{repo}")).join("blobs");
+    let Ok(read) = std::fs::read_dir(&blobs) else { return Some(0) };
+    Some(
+        read.flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum(),
+    )
+}
+
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        // Signal 0 checks without sending: EPERM still means it exists.
+        let sent = unsafe { libc::kill(pid, 0) } == 0;
+        sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// How the Splash start on `port` goes (see [`SplashStartStatus`]), for a
+/// progress bar while it downloads and loads `repo_id`.
+#[tauri::command]
+pub async fn splash_start_status<R: Runtime>(
+    window: WebviewWindow<R>,
+    port: u16,
+    repo_id: Option<String>,
+) -> Result<SplashStartStatus, String> {
+    require_main_window(&window)?;
+    let home = home()?;
+    tokio::task::spawn_blocking(move || {
+        let record = std::fs::read_to_string(splash_runtime_dir(&home).join(format!("serve-{port}.json")))
+            .ok()
+            .and_then(|t| parse_serve_record(&t));
+        let mut status = match record {
+            Some((pid, mut st)) => {
+                st.alive = pid_alive(pid);
+                st
+            }
+            None => SplashStartStatus {
+                phase: None,
+                alive: false,
+                failure: None,
+                warmup: None,
+                cached_bytes: None,
+            },
+        };
+        status.cached_bytes = repo_id
+            .as_deref()
+            .and_then(|r| hf_repo_cached_bytes(&super::scan::hf_hub_root(&home), r));
+        status
+    })
+    .await
+    .map_err(|e| format!("Reading Splash's state failed: {e}"))
+}
+
+/// Whether Splash refused to start because it already serves `model` (on
+/// `port`, when one was asked for): `error: Splash is already serving (PID 1,
+/// model owner/repo:Q, port 8001, host 127.0.0.1, phase starting); …`.
+fn splash_already_serving(line: &str, model: &str, port: Option<u16>) -> bool {
+    let Some(rest) = line.split("Splash is already serving (").nth(1) else {
+        return false;
+    };
+    let fields = rest.split(')').next().unwrap_or_default();
+    let field = |key: &str| {
+        fields
+            .split(", ")
+            .find_map(|f| f.strip_prefix(key).map(str::trim))
+    };
+    field("model ") == Some(model)
+        && port.is_none_or(|p| field("port ").and_then(|v| v.parse::<u16>().ok()) == Some(p))
 }
 
 /// How long a runtime gets to exit after a polite stop before Jane says so.
@@ -1587,6 +1731,52 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn reads_splash_serve_records() {
+        let (pid, st) = parse_serve_record(r#"{"pid":70125,"phase":"starting"}"#).unwrap();
+        assert_eq!(pid, 70125);
+        assert_eq!(st.phase.as_deref(), Some("starting"));
+        let (_, st) =
+            parse_serve_record(r#"{"pid":1,"phase":"warming","warmup":{"steps_done":2,"steps":5}}"#).unwrap();
+        assert_eq!(st.warmup, Some((2, 5)));
+        let (_, st) = parse_serve_record(
+            r#"{"pid":1,"phase":"failed","failure":{"kind":"install","message":"download failed"}}"#,
+        )
+        .unwrap();
+        assert_eq!(st.failure.as_deref(), Some("download failed"));
+        assert!(parse_serve_record("{}").is_none());
+        assert!(parse_serve_record("not json").is_none());
+    }
+
+    #[test]
+    fn counts_a_repositorys_cached_blobs_partial_ones_included() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = dir.path().join("models--org--Big-GGUF/blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        std::fs::write(blobs.join("aaa"), vec![0u8; 300]).unwrap();
+        std::fs::write(blobs.join("bbb.1234.incomplete"), vec![0u8; 50]).unwrap();
+        assert_eq!(hf_repo_cached_bytes(dir.path(), "org/Big-GGUF"), Some(350));
+        assert_eq!(hf_repo_cached_bytes(dir.path(), "org/Missing"), Some(0));
+        assert_eq!(hf_repo_cached_bytes(dir.path(), "../etc"), None);
+        assert_eq!(hf_repo_cached_bytes(dir.path(), "org/.."), None);
+    }
+
+    #[test]
+    fn this_process_is_alive() {
+        assert!(pid_alive(std::process::id()));
+    }
+
+    #[test]
+    fn splash_already_serving_the_same_model_is_no_failure() {
+        let line = "error: Splash is already serving (PID 70125, model AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:AD-IQ3_S, port 8001, host 127.0.0.1, phase starting); stop it with Ctrl+C first, or serve on another --port";
+        let m = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:AD-IQ3_S";
+        assert!(splash_already_serving(line, m, Some(8001)));
+        assert!(splash_already_serving(line, m, None));
+        assert!(!splash_already_serving(line, m, Some(8002)));
+        assert!(!splash_already_serving(line, "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:AD-Q4_K_M", Some(8001)));
+        assert!(!splash_already_serving("error: no single GGUF matches :X", m, Some(8001)));
+    }
 
     #[test]
     fn lmstudio_model_path_stays_inside_the_model_folder() {

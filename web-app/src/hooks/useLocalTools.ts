@@ -51,6 +51,10 @@ export interface SplashServeOptions {
    *  (`--model-dir`); `model` then only names it (`owner/repo`). */
   modelDir?: string
   mmprojPath?: string | null
+  /** What the progress shows the model as (default: `model`). */
+  label?: string
+  /** Size of the weights Splash downloads, for the progress bar. */
+  totalBytes?: number
 }
 
 export interface ToolInstall {
@@ -216,7 +220,10 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     }
   },
 
-  serveSplash: async (model, { port, onPortMoved, modelDir, mmprojPath } = {}) => {
+  serveSplash: async (
+    model,
+    { port, onPortMoved, modelDir, mmprojPath, label, totalBytes } = {}
+  ) => {
     if (startingTools.has('splash')) return { port: port ?? null }
     startingTools.add('splash')
     try {
@@ -251,7 +258,20 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
         modelDir: modelDir ?? null,
         mmprojPath: mmprojPath ?? null,
       })
-      await waitForRuntime('splash', 60_000)
+      // Splash may first download the model (many minutes for a big one):
+      // a job follows the start with a progress bar until Splash serves.
+      const tracking = useLocalRuntimes.getState().trackSplashStart({
+        model,
+        label: label ?? model,
+        port: servePort ?? 8000,
+        repoId: modelDir ? undefined : model.split(':')[0],
+        totalBytes,
+      })
+      // A model on this machine only loads: wait a little, so the caller can
+      // open it right away.
+      if (modelDir) {
+        await Promise.race([tracking, new Promise((r) => setTimeout(r, 60_000))])
+      }
       return { port: servePort, movedFrom }
     } finally {
       startingTools.delete('splash')

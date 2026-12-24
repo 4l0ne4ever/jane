@@ -33,6 +33,8 @@ export interface HubVariantRef {
   name: string
   /** Other names the model goes by (base models): find its Splash family. */
   names?: readonly string[]
+  /** Size of the weights (every part of a split GGUF), when known. */
+  sizeBytes?: number
 }
 
 /** The Splash family `ref` belongs to, by the families Splash reported. */
@@ -168,6 +170,7 @@ export async function addToEngine(
       await useLocalTools.getState().serveSplash(ref.repoId, {
         modelDir: source.path,
         mmprojPath: source.mmprojPath,
+        label: ref.name,
       })
       return { modelId: ref.repoId }
   }
@@ -175,8 +178,8 @@ export async function addToEngine(
 
 /**
  * Starts downloading `ref` with a separate app (Jane's own engines download
- * through the Hub's usual path). Splash downloads as it starts the model,
- * which this awaits.
+ * through the Hub's usual path). Splash downloads as it starts the model:
+ * this returns once it started, a job following the rest.
  */
 export async function downloadWithEngine(
   engine: 'ollama' | 'lmstudio' | 'splash',
@@ -185,7 +188,10 @@ export async function downloadWithEngine(
   const tag = refTag(ref)
   const label = `${ref.name}${tag ? ` ${tag}` : ''}`
   if (engine === 'splash') {
-    await useLocalTools.getState().serveSplash(tag ? `${ref.repoId}:${tag}` : ref.repoId)
+    await useLocalTools.getState().serveSplash(tag ? `${ref.repoId}:${tag}` : ref.repoId, {
+      label,
+      totalBytes: ref.sizeBytes,
+    })
     return
   }
   await ensureRunning(engine)

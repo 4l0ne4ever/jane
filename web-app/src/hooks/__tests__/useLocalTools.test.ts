@@ -16,6 +16,7 @@ const runtimes = {
   splash: { running: false },
 }
 const setRuntimeBaseUrl = vi.fn()
+const trackSplashStart = vi.fn(async () => {})
 vi.mock('@/hooks/useLocalRuntimes', () => ({
   runtimeHost: (id: string) => hosts[id] ?? 'http://127.0.0.1:8000',
   setRuntimeBaseUrl: (...a: unknown[]) => setRuntimeBaseUrl(...a),
@@ -24,6 +25,7 @@ vi.mock('@/hooks/useLocalRuntimes', () => ({
       // Splash answers once started, the way the real probe would.
       refresh: vi.fn(async () => {}),
       runtimes,
+      trackSplashStart: (...a: unknown[]) => trackSplashStart(...(a as [])),
     }),
   },
 }))
@@ -62,6 +64,7 @@ describe('useLocalTools', () => {
   describe('serveSplash', () => {
     beforeEach(() => {
       setRuntimeBaseUrl.mockReset()
+      trackSplashStart.mockClear()
       runtimes.splash.running = false
       delete hosts.splash
     })
@@ -82,6 +85,21 @@ describe('useLocalTools', () => {
       expect(invoke).toHaveBeenCalledWith('serve_splash_model', { model: 'org/model', port: 8001, modelDir: null, mmprojPath: null })
       expect(result).toEqual({ port: 8001, movedFrom: undefined })
       expect(setRuntimeBaseUrl).not.toHaveBeenCalled()
+    })
+
+    it('follows a start that downloads with a progress job, without waiting for it', async () => {
+      ports(8001)
+      trackSplashStart.mockImplementationOnce(() => new Promise(() => {}))
+      await useLocalTools
+        .getState()
+        .serveSplash('org/Big-GGUF:Q4_K_M', { label: 'Big Q4_K_M', totalBytes: 2e10 })
+      expect(trackSplashStart).toHaveBeenCalledWith({
+        model: 'org/Big-GGUF:Q4_K_M',
+        label: 'Big Q4_K_M',
+        port: 8001,
+        repoId: 'org/Big-GGUF',
+        totalBytes: 2e10,
+      })
     })
 
     it('moves to a free port, and Jane\'s address with it, when another app holds 8000', async () => {

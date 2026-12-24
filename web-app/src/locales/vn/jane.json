@@ -92,7 +92,18 @@
     "ollamaNoMatch": "Không tìm thấy. Kiểm tra tên trên ollama.com/search.",
     "stillRunning": "{{name}} vẫn đang chạy. Có thể nó được khởi động bởi người dùng hoặc dịch vụ khác — hãy dừng ở đó.",
     "splashOutdated": "Splash {{version}} cũ hơn bản chính thức mới nhất ({{latest}}). Cập nhật để có các bản sửa lỗi và model mới.",
-    "splashUpdate": "Cập nhật lên {{latest}}"
+    "splashUpdate": "Cập nhật lên {{latest}}",
+    "splash": {
+      "starting": "Đang khởi động",
+      "downloading": "Đang tải model",
+      "loading": "Đang nạp model",
+      "warming": "Đang làm nóng",
+      "recovering": "Đang khởi động lại engine"
+    },
+    "splashReady": "{{model}} đã sẵn sàng trong Splash.",
+    "splashStopped": "Splash đã dừng trước khi model sẵn sàng.",
+    "splashTimedOut": "Splash chưa sẵn sàng sau nhiều giờ: hãy dừng rồi khởi động lại model.",
+    "splashProgressHint": "Lần đầu Splash tải model về rồi mới nạp. Tiến trình cũng hiện trong mục Engines."
   },
   "splash": {
     "title": "Đang khởi động Jane",
@@ -375,7 +386,7 @@
     "needsCopy": "Ollama để model ở ổ hoặc thư mục khác, nên cần một bản chép riêng của {{model}} ({{size}}).",
     "copyAnyway": "Chép",
     "downloadStarted": "Đang tải {{model}} bằng {{engine}}.",
-    "splashStarting": "Đang khởi động {{model}} bằng Splash…",
+    "splashStarting": "Đang khởi động {{model}} bằng Splash… Lần đầu Splash tải model về rồi nạp: tiến trình hiện ngay tại đây.",
     "failed": "Không thêm được {{model}} vào {{engine}}",
     "checking": "Đang kiểm tra…",
     "otherEngines": "Chạy bằng engine khác",

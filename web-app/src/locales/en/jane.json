@@ -92,7 +92,18 @@
     "ollamaNoMatch": "No match. Check the name on ollama.com/search.",
     "stillRunning": "{{name}} is still running. It may have been started by another user or service — stop it there.",
     "splashOutdated": "Splash {{version}} is older than the latest official release ({{latest}}). Update to get its fixes and newer models.",
-    "splashUpdate": "Update to {{latest}}"
+    "splashUpdate": "Update to {{latest}}",
+    "splash": {
+      "starting": "Starting",
+      "downloading": "Downloading the model",
+      "loading": "Loading the model",
+      "warming": "Warming up",
+      "recovering": "Restarting the engine"
+    },
+    "splashReady": "{{model}} is ready in Splash.",
+    "splashStopped": "Splash stopped before the model was ready.",
+    "splashTimedOut": "Splash has not been ready for hours: stop it and start the model again.",
+    "splashProgressHint": "Splash downloads a model the first time, then loads it. Its progress is also in Engines."
   },
   "splash": {
     "title": "Starting Jane",
@@ -375,7 +386,7 @@
     "needsCopy": "Ollama keeps its models on another drive or folder, so it needs its own copy of {{model}} ({{size}}).",
     "copyAnyway": "Copy",
     "downloadStarted": "Downloading {{model}} with {{engine}}.",
-    "splashStarting": "Starting {{model}} with Splash…",
+    "splashStarting": "Starting {{model}} with Splash… The first time, Splash downloads the model, then loads it: the progress shows here.",
     "failed": "Could not add {{model}} to {{engine}}",
     "checking": "Checking…",
     "otherEngines": "Run with another engine",
