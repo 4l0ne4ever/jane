@@ -1,5 +1,5 @@
 import type { UIMessage } from '@ai-sdk/react'
-import { estimateMessageTokens } from './context-manager'
+import { estimateMessageTokens, estimateTokens } from './context-manager'
 
 /**
  * Compaction of a long chat, whatever the model's context window.
@@ -17,6 +17,13 @@ import { estimateMessageTokens } from './context-manager'
  */
 export const LONG_CHAT_TOKENS = 300_000
 export const LONG_CHAT_KEEP_TOKENS = 60_000
+/**
+ * At most this much of the old turns is sent to be summarized. Summarizing
+ * the chat as it is would re-read all of it, tool outputs included, for as
+ * long as the slow turn compaction is there to avoid: its words, with each
+ * tool call and long text cut short, say what a summary needs.
+ */
+export const SUMMARY_INPUT_TOKENS = 48_000
 
 /** What a summary replaces: up to and including `upToId`. */
 export interface LongChatSummary {
@@ -34,6 +41,10 @@ export const SUMMARIZE_INSTRUCTION =
   'was asked last and what is still open. Keep names, numbers and quotes ' +
   'exact. Write it in the language of the conversation. Answer with the ' +
   'summary alone, without calling any tool.'
+
+/** Who writes the summary: no tools, nothing of the chat's own system prompt. */
+export const SUMMARIZER_SYSTEM =
+  'You write faithful, compact summaries of conversations between a user and an assistant.'
 
 const summaryId = (s: LongChatSummary) => `long-chat-summary-${s.upToId}`
 
@@ -91,7 +102,8 @@ export function planLongChatCut(
   threshold = LONG_CHAT_TOKENS,
   keepTokens = LONG_CHAT_KEEP_TOKENS
 ): number | null {
-  const sizes = messages.map(estimateMessageTokens)
+  const scale = measuredScale(messages)
+  const sizes = messages.map((m) => estimateMessageTokens(m) * scale)
   const total = sizes.reduce((a, b) => a + b, 0)
   if (total <= threshold) return null
   let cut: number | null = null
@@ -103,6 +115,118 @@ export function planLongChatCut(
     cut = i
   }
   return cut
+}
+
+/**
+ * How many real tokens one estimated token is in this chat, from the size the
+ * engine last reported (`contextTokens` on an answer). Characters / 3.5 is
+ * short for Vietnamese and leaves out the system prompt and tool definitions,
+ * so a chat the engine counts at 330K can be estimated under 300K. 1 without
+ * a report, or with one far off the estimate: an answer sent before the chat
+ * was last compacted measured the chat it had then.
+ */
+export function measuredScale(messages: UIMessage[]): number {
+  let estimated = messages.reduce((a, m) => a + estimateMessageTokens(m), 0)
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const measured = reportedSize(messages[i])
+    if (messages[i].role === 'assistant' && measured) {
+      const ratio = estimated > 0 ? measured / estimated : 0
+      return ratio >= 1 && ratio <= 3 ? ratio : 1
+    }
+    estimated -= estimateMessageTokens(messages[i])
+  }
+  return 1
+}
+
+/**
+ * The chat's size the engine reported with an answer: `contextTokens`, or for
+ * an answer saved before it was kept, its usage when it took one step (a tool
+ * loop's usage is the sum of its steps' prompts).
+ */
+function reportedSize(m: UIMessage): number | undefined {
+  const meta = m.metadata as
+    | { contextTokens?: unknown; usage?: { inputTokens?: unknown; outputTokens?: unknown } }
+    | undefined
+  if (typeof meta?.contextTokens === 'number' && meta.contextTokens > 0) return meta.contextTokens
+  const input = meta?.usage?.inputTokens
+  if (typeof input !== 'number' || input <= 0) return undefined
+  const steps = m.parts.filter((p) => p.type === 'step-start').length
+  if (steps > 1) return undefined
+  const output = meta?.usage?.outputTokens
+  return input + (typeof output === 'number' ? output : 0)
+}
+
+/** Text over `max` characters as its start and end. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const head = Math.ceil(max * 0.75)
+  return `${text.slice(0, head)}\n[…]\n${text.slice(text.length - (max - head))}`
+}
+
+function toolLine(part: Record<string, unknown>, max: number): string {
+  const name =
+    typeof part.toolName === 'string' ? part.toolName : String(part.type).replace(/^tool-/, '')
+  const show = (v: unknown) => {
+    if (v === undefined || v === null) return ''
+    const text = typeof v === 'string' ? v : JSON.stringify(v)
+    return clip(text.replace(/"data":"[A-Za-z0-9+/=]{200,}"/g, '"data":"[image]"'), max)
+  }
+  const input = show(part.input)
+  const output = show(part.output ?? part.errorText)
+  return `[tool ${name}${input ? `: ${input}` : ''}${output ? ` → ${output}` : ''}]`
+}
+
+/** One message's words, each long text and tool call cut to `max` characters. */
+function condenseMessage(m: UIMessage, max: number): string {
+  const lines: string[] = []
+  for (const part of m.parts as Array<Record<string, unknown>>) {
+    const type = String(part.type)
+    if (type === 'text' && typeof part.text === 'string') lines.push(clip(part.text, max))
+    else if (type === 'file') lines.push(`[file: ${String(part.filename ?? part.mediaType ?? 'attachment')}]`)
+    else if (type === 'dynamic-tool' || type.startsWith('tool-')) lines.push(toolLine(part, Math.ceil(max / 4)))
+  }
+  const files = (m.metadata as { inline_file_contents?: Array<{ name?: string; content?: string }> } | undefined)
+    ?.inline_file_contents
+  for (const f of Array.isArray(files) ? files : []) {
+    if (f?.content) lines.push(`[attached ${f.name || 'file'}]\n${clip(f.content, max)}`)
+  }
+  return lines.join('\n').trim()
+}
+
+/**
+ * What is sent to be summarized: the old turns' words in alternating user and
+ * assistant turns, every long text and tool call cut short until all of it is
+ * under `budget` tokens, the instruction last.
+ */
+export function condenseForSummary(
+  messages: UIMessage[],
+  budget = SUMMARY_INPUT_TOKENS
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  let max = 8000
+  let turns: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  for (;;) {
+    turns = []
+    for (const m of messages) {
+      if (m.role !== 'user' && m.role !== 'assistant') continue
+      const text = condenseMessage(m, max)
+      if (!text) continue
+      const last = turns[turns.length - 1]
+      if (last?.role === m.role) last.content += `\n\n${text}`
+      else turns.push({ role: m.role, content: text })
+    }
+    const size = turns.reduce((a, t) => a + estimateTokens(t.content), 0)
+    if (size <= budget || max <= 200) break
+    max = Math.floor(max / 2)
+  }
+  // Over budget even at the shortest cut: the oldest turns go first.
+  while (turns.length > 1 && turns.reduce((a, t) => a + estimateTokens(t.content), 0) > budget) {
+    turns.shift()
+  }
+  if (turns[0]?.role === 'assistant') turns.unshift({ role: 'user', content: '[Earlier turns]' })
+  const last = turns[turns.length - 1]
+  if (last?.role === 'user') last.content += `\n\n${SUMMARIZE_INSTRUCTION}`
+  else turns.push({ role: 'user', content: SUMMARIZE_INSTRUCTION })
+  return turns
 }
 
 /** A model's answer without the reasoning a template left in its text. */

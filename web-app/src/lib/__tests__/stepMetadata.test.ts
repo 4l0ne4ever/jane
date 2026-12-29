@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createStepMetadata } from '../stepMetadata'
+import { createStepMetadata, type StepMetadata } from '../stepMetadata'
 
 const START = new Date('2026-01-01T00:00:00Z')
 
@@ -103,4 +103,17 @@ describe('createStepMetadata', () => {
     expect(meta.onPart({ type: 'text-delta' })).toBeUndefined()
     expect(meta.onPart({ type: 'finish-step' })).toBeUndefined()
   })
+
+  it('keeps the size of the chat the last step saw, not the sum of every step', () => {
+    const meta = createStepMetadata()
+    meta.onPart({ type: 'finish-step', usage: { inputTokens: 100_000, outputTokens: 50 } })
+    meta.onPart({ type: 'finish-step', usage: { inputTokens: 100_200, outputTokens: 300 } })
+    const done = meta.onPart({
+      type: 'finish',
+      totalUsage: { inputTokens: 200_200, outputTokens: 350, totalTokens: 200_550 },
+    }) as StepMetadata
+    expect(done.contextTokens).toBe(100_500)
+    expect(done.usage.inputTokens).toBe(200_200)
+  })
 })
+

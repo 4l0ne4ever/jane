@@ -70,9 +70,10 @@ import {
   type ContextManagerConfig,
 } from './context-manager'
 import {
-  SUMMARIZE_INSTRUCTION,
+  SUMMARIZER_SYSTEM,
   applyStoredSummary,
   cleanSummary,
+  condenseForSummary,
   isSummaryMessage,
   loadLongChatSummary,
   planLongChatCut,
@@ -1181,9 +1182,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     messages: UIMessage[],
     threadId: string | undefined,
     opts: {
-      system?: string
-      vision: boolean
-      tools?: Record<string, Tool>
       providerOptions?: Parameters<typeof generateText>[0]['providerOptions']
       abortSignal?: AbortSignal
     }
@@ -1204,14 +1202,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       }),
     })
     try {
+      // The old turns condensed, without the chat's system prompt and tools:
+      // sent as they are, they would be re-read whole, for as long as the
+      // slow turn this is meant to spare.
       const { text } = await generateText({
         model: this.model,
-        system: opts.system,
-        messages: [
-          ...(await this.toModelMessages(covered, opts.vision)),
-          { role: 'user', content: SUMMARIZE_INSTRUCTION },
-        ],
-        ...(opts.tools ? { tools: opts.tools, toolChoice: 'none' as const } : {}),
+        system: SUMMARIZER_SYSTEM,
+        messages: condenseForSummary(covered),
         ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
         maxOutputTokens: 4096,
         maxRetries: 0,
@@ -1791,13 +1788,6 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     let effectiveMessages =
       autoCompact && this.model
         ? await this.compactLongChat(messagesToConvert, threadId, {
-            system: effectiveSystem,
-            vision: selectedModel?.capabilities?.includes('vision') ?? false,
-            tools:
-              Object.keys(this.tools).length > 0 &&
-              (selectedModel?.capabilities?.includes('tools') ?? this.modelSupportsTools)
-                ? this.tools
-                : undefined,
             providerOptions: buildReasoningProviderOptions(providerId, selectedModel),
             abortSignal: options.abortSignal,
           })

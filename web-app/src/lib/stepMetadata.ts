@@ -17,6 +17,10 @@ export type StepMetadata = Partial<ExtensionAuthorMetadata> & {
     outputTokens: number
     totalTokens: number
   }
+  /** Tokens the conversation held after the last step: that step's prompt
+   * plus its answer, as the engine counted them. Unlike `usage`, summed over
+   * every step of a tool loop, it is the chat's real size. */
+  contextTokens?: number
   tokenSpeed: TokenSpeedMeta
 }
 
@@ -24,6 +28,7 @@ type StreamPart = {
   type: string
   providerMetadata?: unknown
   totalUsage?: unknown
+  usage?: unknown
   finishReason?: unknown
 }
 
@@ -42,6 +47,7 @@ export function createStepMetadata(stamp?: ExtensionAuthorMetadata) {
   let startedAt: number | undefined
   let tokensPerSecond = 0
   let promptPerSecond = 0
+  let contextTokens: number | undefined
 
   return {
     /** Feed the parts the AI SDK hands `messageMetadata`; returns the stamp
@@ -63,6 +69,10 @@ export function createStepMetadata(stamp?: ExtensionAuthorMetadata) {
         )?.providerMetadata
         tokensPerSecond = (timings?.tokensPerSecond as number) || 0
         promptPerSecond = (timings?.promptPerSecond as number) || 0
+        const step = part.usage as LanguageModelUsage | undefined
+        if (typeof step?.inputTokens === 'number' && step.inputTokens > 0) {
+          contextTokens = step.inputTokens + (step.outputTokens ?? 0)
+        }
         return undefined
       }
 
@@ -89,6 +99,7 @@ export function createStepMetadata(stamp?: ExtensionAuthorMetadata) {
           outputTokens,
           totalTokens: usage?.totalTokens ?? (inputTokens ?? 0) + outputTokens,
         },
+        ...(contextTokens ? { contextTokens } : {}),
         tokenSpeed: {
           tokenSpeed: round2(tokenSpeed),
           promptSpeed: promptPerSecond ? round2(promptPerSecond) : undefined,

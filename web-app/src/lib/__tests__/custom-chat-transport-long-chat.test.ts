@@ -175,6 +175,12 @@ const send = (transport: CustomChatTransport, messages: UIMessage[]) =>
     messageId: undefined,
   })
 
+import {
+  SUMMARIZER_SYSTEM,
+  SUMMARIZE_INSTRUCTION,
+  SUMMARY_INPUT_TOKENS,
+} from '../longChatCompaction'
+
 const big = (n: number) => 'x'.repeat(n)
 // estimateTokens: 3.5 characters a token. Ten turns of ~35K tokens each.
 const longChat = (): UIMessage[] => {
@@ -210,12 +216,16 @@ describe('CustomChatTransport long-chat compaction', () => {
 
     expect(generateTextCalls).toHaveLength(1)
     const asked = generateTextCalls[0]
-    // Asked with the chat's own system prompt and turns, so the engine's
-    // prompt cache serves them, then the instruction to summarize.
-    expect(asked.system).toBe(streamTextCalls[0].system)
-    const askedMessages = asked.messages as Array<{ role: string; content: unknown }>
-    expect(JSON.stringify(askedMessages[0])).toContain('question 0')
+    // Asked with the old turns condensed, without the chat's system prompt
+    // and tools, so summarizing does not re-read the whole chat.
+    expect(asked.system).toBe(SUMMARIZER_SYSTEM)
+    expect(asked.tools).toBeUndefined()
+    const askedMessages = asked.messages as Array<{ role: string; content: string }>
+    expect(askedMessages[0].content).toContain('question 0')
     expect(askedMessages[askedMessages.length - 1].role).toBe('user')
+    expect(askedMessages[askedMessages.length - 1].content).toContain(SUMMARIZE_INSTRUCTION)
+    const askedChars = askedMessages.reduce((a, m) => a + m.content.length, 0)
+    expect(askedChars / 3.5).toBeLessThanOrEqual(SUMMARY_INPUT_TOKENS + 1000)
 
     const sent = sentText(streamTextCalls[0])
     expect(sent).toContain('SUMMARY: the user researched HCIA-AI banks.')
@@ -234,6 +244,23 @@ describe('CustomChatTransport long-chat compaction', () => {
     expect(JSON.stringify(next.slice(0, 2))).toBe(
       JSON.stringify((streamTextCalls[0].messages as unknown[]).slice(0, 2))
     )
+  })
+
+  it('compacts a chat the engine counts past 300K even when it is estimated under', async () => {
+    // ~240K tokens by characters, the engine reported 330K after the last answer.
+    const chat: UIMessage[] = []
+    for (let i = 0; i < 8; i++) {
+      chat.push(user(`u${i}`, `question ${i}`))
+      chat.push(assistant(`a${i}`, big(105_000)))
+    }
+    chat[chat.length - 1] = {
+      ...chat[chat.length - 1],
+      metadata: { contextTokens: 330_000 },
+    } as UIMessage
+    const transport = new CustomChatTransport('sys', 'thread-1')
+    await drain(await send(transport, [...chat, user('u8', 'alo')]))
+    expect(generateTextCalls).toHaveLength(1)
+    expect(sentText(streamTextCalls[0])).not.toContain('question 0')
   })
 
   it('sends the chat in full when summarizing fails', async () => {
