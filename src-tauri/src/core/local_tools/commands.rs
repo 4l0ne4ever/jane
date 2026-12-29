@@ -896,6 +896,61 @@ fn splash_runtime_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Splash/runtime")
 }
 
+/// The models Splash has installed under a name, `owner/repo:VARIANT` (or
+/// `owner/repo`), from `models/<owner>/<name>` in its data folder: each is a
+/// link to the resolved install, whose `model.json` names it. Installs made
+/// from a file path have no such entry, so another app's models stay out.
+fn splash_installed_models_in(models: &Path) -> Vec<String> {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let mut found = Vec::new();
+    let Ok(owners) = std::fs::read_dir(models) else { return found };
+    for owner in owners.flatten() {
+        let owner_name = owner.file_name().to_string_lossy().into_owned();
+        if !plain(&owner_name) || !owner.path().is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(owner.path()) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let (repo, variant) = name.split_once(':').unwrap_or((name.as_str(), ""));
+            if !plain(repo) || !(variant.is_empty() || plain(variant)) {
+                continue;
+            }
+            // A link whose install is gone, or one without its model.json,
+            // is not a model Splash can serve.
+            let Ok(text) = std::fs::read_to_string(entry.path().join("model.json")) else {
+                continue;
+            };
+            let expected = format!("{owner_name}/{name}");
+            let named = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("model")?.as_str().map(str::to_string));
+            if named.as_deref().is_none_or(|m| m == expected) {
+                found.push(expected);
+            }
+        }
+    }
+    found.sort_by_key(|m| m.to_lowercase());
+    found
+}
+
+/// The models Splash has already downloaded and installed (see
+/// [`splash_installed_models_in`]), to start one without retyping its name.
+#[tauri::command]
+pub async fn splash_installed_models<R: Runtime>(window: WebviewWindow<R>) -> Result<Vec<String>, String> {
+    require_main_window(&window)?;
+    let home = home()?;
+    tokio::task::spawn_blocking(move || {
+        splash_installed_models_in(&home.join("Library/Application Support/Splash/models"))
+    })
+    .await
+    .map_err(|e| format!("Reading Splash's models failed: {e}"))
+}
+
 /// A serve record (`{"pid":1,"phase":"warming","warmup":{…}}`) in
 /// [`SplashStartStatus`]'s words, `alive` left to the caller.
 fn parse_serve_record(text: &str) -> Option<(u32, SplashStartStatus)> {
@@ -1731,6 +1786,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn lists_the_models_splash_installed_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path();
+        let install = |hash: &str, json: &str| {
+            let d = models.join(".resolved").join(hash);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("model.json"), json).unwrap();
+            d
+        };
+        std::fs::create_dir_all(models.join("Org")).unwrap();
+        let a = install("a", r#"{"model":"Org/Big-GGUF:AD-IQ3_S"}"#);
+        std::os::unix::fs::symlink(&a, models.join("Org/Big-GGUF:AD-IQ3_S")).unwrap();
+        let b = install("b", r#"{"model":"Org/small-4bit"}"#);
+        std::os::unix::fs::symlink(&b, models.join("Org/small-4bit")).unwrap();
+        // A link to an install that is gone.
+        std::os::unix::fs::symlink(models.join(".resolved/gone"), models.join("Org/Gone-GGUF:Q4")).unwrap();
+        // An install by path is only a hashed selection.
+        std::fs::create_dir_all(models.join(".selections")).unwrap();
+        let c = install("c", r#"{"model":"/Users/x/model.gguf"}"#);
+        std::os::unix::fs::symlink(&c, models.join(".selections/c")).unwrap();
+        assert_eq!(
+            splash_installed_models_in(models),
+            vec!["Org/Big-GGUF:AD-IQ3_S".to_string(), "Org/small-4bit".to_string()]
+        );
+        assert!(splash_installed_models_in(&models.join("missing")).is_empty());
+    }
 
     #[test]
     fn reads_splash_serve_records() {

@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/shallow'
 import { Check, ChevronDown, ChevronRight, Download, ExternalLink, Loader, Play, RefreshCw, Square, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { invoke } from '@tauri-apps/api/core'
 import { route } from '@/constants/routes'
 import HeaderPage from '@/containers/HeaderPage'
 import { Button } from '@/components/ui/button'
@@ -243,6 +244,8 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
   const [releasing, setReleasing] = useState(false)
   const [unloadingId, setUnloadingId] = useState<string | null>(null)
   const [splashModel, setSplashModel] = useState('')
+  // Models Splash already downloaded, so one can start without retyping it.
+  const [splashInstalled, setSplashInstalled] = useState<string[]>([])
   const [showAllModels, setShowAllModels] = useState(false)
 
   const onStop = async () => {
@@ -326,6 +329,22 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
     Boolean(tool?.installed) &&
     tool?.can_install !== false &&
     splashIsOutdated(version)
+
+  useEffect(() => {
+    if (!splashCli) return
+    let cancelled = false
+    invoke<string[]>('splash_installed_models')
+      .then((models) => {
+        if (!cancelled) setSplashInstalled(models)
+      })
+      .catch(() => {
+        if (!cancelled) setSplashInstalled([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // Read again after each check of Splash, a start included.
+  }, [splashCli, state.checkedAt, starting])
 
   const onStart = async () => {
     setStarting(true)
@@ -477,8 +496,29 @@ function RuntimeCard({ id }: { id: LocalRuntimeId }) {
                   {t('jane:runtimes.splashServe')}
                 </Button>
               </form>
+              {splashInstalled.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[11px] text-muted-foreground">{t('jane:runtimes.splashDownloaded')}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {splashInstalled.map((model) => (
+                      <button
+                        key={model}
+                        type="button"
+                        disabled={starting}
+                        onClick={() => void onServeSplash(model)}
+                        title={t('jane:runtimes.splashDownloadedHint', { model })}
+                        className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-mono text-foreground hover:bg-primary/20 disabled:opacity-50"
+                      >
+                        <Play className="size-3" />
+                        {model.split('/').pop()}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">{t('jane:runtimes.splashSuggested')}</p>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
-                {SPLASH_SUGGESTIONS.map((s) => (
+                {SPLASH_SUGGESTIONS.filter((s) => !splashInstalled.includes(s.model)).map((s) => (
                   <button
                     key={s.model}
                     type="button"

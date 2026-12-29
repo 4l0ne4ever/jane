@@ -67,4 +67,39 @@ describe('Local runtimes page', () => {
     expect(card).toHaveTextContent('jane:tools.installing')
     finishInstall()
   })
+
+  it("offers the models Splash already downloaded and starts one in a click", async () => {
+    const wasMacos = (globalThis as any).IS_MACOS
+    ;(globalThis as any).IS_MACOS = true
+    const installed = 'AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:AD-IQ3_S'
+    h.invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'detect_local_tools')
+        return Promise.resolve([
+          { id: 'splash', installed: true, path: '/Users/x/.jane/splash/splash', version: '1.8.0', can_install: true, managed: true },
+        ])
+      if (cmd === 'splash_installed_models') return Promise.resolve([installed])
+      if (cmd === 'serve_splash_model') return new Promise(() => {})
+      return Promise.resolve(null)
+    })
+    const Page = (Route as any).component
+    render(<Page />)
+
+    const card = await screen.findByTestId('runtime-card-splash')
+    const chip = await waitFor(() => {
+      const b = Array.from(card.querySelectorAll('button')).find(
+        (el) => el.textContent === 'Qwen4-35B-A3B-Uncensored-GGUF:AD-IQ3_S'
+      )
+      expect(b).toBeTruthy()
+      return b!
+    })
+    expect(card).toHaveTextContent('jane:runtimes.splashDownloaded')
+    fireEvent.click(chip)
+    await waitFor(() =>
+      expect(h.invoke).toHaveBeenCalledWith(
+        'serve_splash_model',
+        expect.objectContaining({ model: installed })
+      )
+    )
+    ;(globalThis as any).IS_MACOS = wasMacos
+  })
 })
