@@ -1,4 +1,5 @@
 import type { UIMessage } from '@ai-sdk/react'
+import type { JSONObject } from '@ai-sdk/provider'
 import { estimateMessageTokens, estimateTokens } from './context-manager'
 
 /**
@@ -260,4 +261,18 @@ export function saveLongChatSummary(threadId: string | undefined, s: LongChatSum
   } catch {
     // A summary that cannot be kept is made again next time.
   }
+}
+
+/**
+ * The summary call's provider options: the chat's own, with reasoning off
+ * where the engine takes it per request. Splash (`reasoning_effort: none`)
+ * otherwise thinks through the old turns first, minutes of tokens before a
+ * word of the summary.
+ */
+export function summaryProviderOptions(
+  providerId: string,
+  base: Record<string, JSONObject> | undefined
+): Record<string, JSONObject> | undefined {
+  if (providerId !== 'splash') return base
+  return { ...base, splash: { ...base?.splash, reasoning_effort: 'none' } }
 }

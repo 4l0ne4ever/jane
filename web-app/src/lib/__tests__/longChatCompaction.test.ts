@@ -7,6 +7,7 @@ import {
   isSummaryMessage,
   measuredScale,
   SUMMARIZE_INSTRUCTION,
+  summaryProviderOptions,
   planLongChatCut,
   summaryMessages,
 } from '../longChatCompaction'
@@ -116,3 +117,11 @@ describe('condenseForSummary', () => {
   })
 })
 
+
+describe('summaryProviderOptions', () => {
+  it('turns reasoning off for Splash and leaves other engines as they are', () => {
+    expect(summaryProviderOptions('splash', undefined)).toEqual({ splash: { reasoning_effort: 'none' } })
+    const google = { google: { thinkingConfig: { thinkingBudget: 0 } } }
+    expect(summaryProviderOptions('google', google)).toBe(google)
+  })
+})

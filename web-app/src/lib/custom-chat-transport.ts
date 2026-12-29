@@ -79,6 +79,7 @@ import {
   planLongChatCut,
   saveLongChatSummary,
   summaryMessages,
+  summaryProviderOptions,
   LONG_CHAT_TOKENS,
 } from './longChatCompaction'
 import { mcpOrchestrator } from '@/lib/mcp-orchestrator'
@@ -1788,7 +1789,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     let effectiveMessages =
       autoCompact && this.model
         ? await this.compactLongChat(messagesToConvert, threadId, {
-            providerOptions: buildReasoningProviderOptions(providerId, selectedModel),
+            providerOptions: summaryProviderOptions(
+              providerId,
+              buildReasoningProviderOptions(providerId, selectedModel)
+            ),
             abortSignal: options.abortSignal,
           })
         : messagesToConvert
