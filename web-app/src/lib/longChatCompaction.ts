@@ -276,3 +276,109 @@ export function summaryProviderOptions(
   if (providerId !== 'splash') return base
   return { ...base, splash: { ...base?.splash, reasoning_effort: 'none' } }
 }
+
+/**
+ * What a chat may take now: compact past `threshold` tokens, keep `keep` of
+ * them word for word, and send at most `summaryInput` to be summarized.
+ */
+export interface ChatBudget {
+  threshold: number
+  keep: number
+  summaryInput: number
+}
+
+export const DEFAULT_CHAT_BUDGET: ChatBudget = {
+  threshold: LONG_CHAT_TOKENS,
+  keep: LONG_CHAT_KEEP_TOKENS,
+  summaryInput: SUMMARY_INPUT_TOKENS,
+}
+
+/**
+ * What an engine said it can hold for this request, when it refused a prompt
+ * for its size rather than its window. Splash keeps a long prompt's state on
+ * the SSD, and with the disk nearly full it takes far less than the window:
+ * "prompt does not fit in the SSD cache: 224848 tokens > 31423 tokens it holds
+ * for this request now".
+ */
+export function parseEngineCapacity(message: string): { request: number; holds: number } | null {
+  const m = /does not fit in the SSD cache:\s*(\d+)\s*tokens?\s*>\s*(\d+)\s*tokens?/i.exec(message)
+  if (!m) return null
+  const request = Number(m[1])
+  const holds = Number(m[2])
+  return Number.isFinite(request) && Number.isFinite(holds) && holds > 0 ? { request, holds } : null
+}
+
+/** How long an engine's word on what it holds is trusted: the disk changes. */
+export const ENGINE_CAPACITY_TTL_MS = 30 * 60 * 1000
+
+const engineCapacity = new Map<string, { holds: number; at: number }>()
+
+/** Remember what the engine holds for this chat; the tighter word wins. */
+export function noteEngineCapacity(threadId: string | undefined, holds: number, now = Date.now()): void {
+  if (!threadId || !(holds > 0)) return
+  const known = engineCapacity.get(threadId)
+  const fresh = known && now - known.at < ENGINE_CAPACITY_TTL_MS
+  engineCapacity.set(threadId, { holds: fresh ? Math.min(known.holds, holds) : holds, at: now })
+}
+
+/** Forget it, as tests and a server restart need. */
+export function clearEngineCapacity(threadId?: string): void {
+  if (threadId) engineCapacity.delete(threadId)
+  else engineCapacity.clear()
+}
+
+/**
+ * The budget for a chat: the default, or within what the engine last said it
+ * holds. The system prompt and tools take part of that too, so the chat is
+ * held to well under it.
+ */
+export function chatBudget(threadId: string | undefined, now = Date.now()): ChatBudget {
+  const known = threadId ? engineCapacity.get(threadId) : undefined
+  if (!known || now - known.at >= ENGINE_CAPACITY_TTL_MS) return DEFAULT_CHAT_BUDGET
+  return {
+    threshold: Math.min(LONG_CHAT_TOKENS, Math.floor(known.holds * 0.6)),
+    keep: Math.min(LONG_CHAT_KEEP_TOKENS, Math.floor(known.holds * 0.3)),
+    summaryInput: Math.min(SUMMARY_INPUT_TOKENS, Math.floor(known.holds * 0.5)),
+  }
+}
+
+export const TRIMMED_TOOL_OUTPUT_NOTE =
+  '[Trimmed to fit what the model can take now; call the tool again for the whole result.]'
+
+const isToolPart = (p: { type: string }) => p.type === 'dynamic-tool' || p.type.startsWith('tool-')
+
+/**
+ * The chat with its older tool outputs cut short until it is under `budget`
+ * tokens, for sending only: what is kept in the chat stays whole. A turn's
+ * tool calls cannot be compacted away (they follow its question), and a
+ * research turn reading pages adds tens of thousands of tokens; cutting what
+ * the model already read is what keeps such a turn going. The two newest
+ * outputs stay whole: the model is working from them.
+ */
+export function trimToolOutputs(messages: UIMessage[], budget: number): UIMessage[] {
+  const scale = measuredScale(messages)
+  const size = (ms: UIMessage[]) => ms.reduce((a, m) => a + estimateMessageTokens(m) * scale, 0)
+  if (size(messages) <= budget) return messages
+  const spots: Array<[number, number]> = []
+  messages.forEach((m, i) =>
+    m.parts.forEach((p, j) => {
+      const part = p as { type: string; output?: unknown }
+      if (isToolPart(part) && part.output !== undefined) spots.push([i, j])
+    })
+  )
+  const trimmable = spots.slice(0, Math.max(0, spots.length - 2))
+  let out = messages
+  for (const max of [1500, 300]) {
+    for (const [i, j] of trimmable) {
+      const part = out[i].parts[j] as { output?: unknown }
+      const text = typeof part.output === 'string' ? part.output : JSON.stringify(part.output) ?? ''
+      if (text.length <= max + TRIMMED_TOOL_OUTPUT_NOTE.length + 1) continue
+      if (out === messages) out = [...messages]
+      const parts = [...out[i].parts]
+      parts[j] = { ...parts[j], output: `${text.slice(0, max)}\n${TRIMMED_TOOL_OUTPUT_NOTE}` } as UIMessage['parts'][number]
+      out[i] = { ...out[i], parts }
+      if (size(out) <= budget) return out
+    }
+  }
+  return out
+}

@@ -72,6 +72,10 @@ import {
 import {
   SUMMARIZER_SYSTEM,
   applyStoredSummary,
+  chatBudget,
+  noteEngineCapacity,
+  parseEngineCapacity,
+  trimToolOutputs,
   cleanSummary,
   condenseForSummary,
   isSummaryMessage,
@@ -80,7 +84,6 @@ import {
   saveLongChatSummary,
   summaryMessages,
   summaryProviderOptions,
-  LONG_CHAT_TOKENS,
 } from './longChatCompaction'
 import { mcpOrchestrator } from '@/lib/mcp-orchestrator'
 import { isRouterModelSelectable } from '@/lib/mcp-router-model-filter'
@@ -1189,17 +1192,21 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   ): Promise<UIMessage[]> {
     const stored = loadLongChatSummary(threadId)
     const base = applyStoredSummary(messages, stored) ?? messages
-    const cut = planLongChatCut(base)
-    if (cut === null || !this.model) return base
+    // The default, or within what the engine said it holds for this chat.
+    const budget = chatBudget(threadId)
+    // What the turns kept still weigh is cut from their older tool outputs.
+    const fit = (ms: UIMessage[]) => trimToolOutputs(ms, budget.threshold)
+    const cut = planLongChatCut(base, budget.threshold, budget.keep)
+    if (cut === null || !this.model) return fit(base)
     const covered = base.slice(0, cut)
     const upTo = [...covered].reverse().find((m) => !isSummaryMessage(m))
-    if (!upTo) return base
+    if (!upTo) return fit(base)
     const t = i18n.t.bind(i18n)
     const toastId = `long-chat-${threadId ?? 'chat'}`
     toast.loading(t('jane:longChat.compacting'), {
       id: toastId,
       description: t('jane:longChat.compactingHint', {
-        tokens: Math.round(LONG_CHAT_TOKENS / 1000),
+        tokens: Math.round(budget.threshold / 1000),
       }),
     })
     try {
@@ -1209,7 +1216,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       const { text } = await generateText({
         model: this.model,
         system: SUMMARIZER_SYSTEM,
-        messages: condenseForSummary(covered),
+        messages: condenseForSummary(covered, budget.summaryInput),
         ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
         maxOutputTokens: 4096,
         maxRetries: 0,
@@ -1220,7 +1227,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       const next = { upToId: upTo.id, summary }
       saveLongChatSummary(threadId, next)
       toast.success(t('jane:longChat.compacted'), { id: toastId })
-      return [...summaryMessages(next), ...base.slice(cut)]
+      return fit([...summaryMessages(next), ...base.slice(cut)])
     } catch (error) {
       if (opts.abortSignal?.aborted) {
         toast.dismiss(toastId)
@@ -1228,7 +1235,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       }
       console.warn('[long-chat] summarizing failed, sending the chat as it is:', error)
       toast.error(t('jane:longChat.failed'), { id: toastId })
-      return base
+      return fit(base)
     }
   }
 
@@ -1964,6 +1971,17 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
               ? unwrapped.message
               : JSON.stringify(unwrapped)
         const baseMessage = stripRetryErrorWrapper(rawMessage)
+
+        // Splash refusing a prompt its SSD cache cannot hold now: remember
+        // what it holds, so the next send of this chat is cut to fit.
+        const capacity = parseEngineCapacity(baseMessage)
+        if (capacity) {
+          noteEngineCapacity(threadId, capacity.holds)
+          return i18n.t('jane:longChat.engineFull', {
+            request: capacity.request.toLocaleString(),
+            holds: capacity.holds.toLocaleString(),
+          })
+        }
 
         const contextInfo = extractContextInfoFromError(unwrapped)
         if (contextInfo) {

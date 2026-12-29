@@ -8,6 +8,14 @@ import {
   measuredScale,
   SUMMARIZE_INSTRUCTION,
   summaryProviderOptions,
+  parseEngineCapacity,
+  noteEngineCapacity,
+  clearEngineCapacity,
+  chatBudget,
+  DEFAULT_CHAT_BUDGET,
+  ENGINE_CAPACITY_TTL_MS,
+  trimToolOutputs,
+  TRIMMED_TOOL_OUTPUT_NOTE,
   planLongChatCut,
   summaryMessages,
 } from '../longChatCompaction'
@@ -123,5 +131,63 @@ describe('summaryProviderOptions', () => {
     expect(summaryProviderOptions('splash', undefined)).toEqual({ splash: { reasoning_effort: 'none' } })
     const google = { google: { thinkingConfig: { thinkingBudget: 0 } } }
     expect(summaryProviderOptions('google', google)).toBe(google)
+  })
+})
+
+describe("an engine's capacity", () => {
+  const refusal =
+    'prompt does not fit in the SSD cache: 224848 tokens > 31423 tokens it holds for this request now; shorten the conversation, or restart the server with a larger --max-cache-disk'
+
+  it("reads Splash's SSD cache refusal", () => {
+    expect(parseEngineCapacity(refusal)).toEqual({ request: 224848, holds: 31423 })
+    expect(parseEngineCapacity('request (9 tokens) exceeds the available context size')).toBeNull()
+  })
+
+  it('holds the chat within what the engine said, the tighter word winning, for a while', () => {
+    clearEngineCapacity()
+    expect(chatBudget('t')).toEqual(DEFAULT_CHAT_BUDGET)
+    noteEngineCapacity('t', 40_000, 1000)
+    noteEngineCapacity('t', 31_423, 2000)
+    noteEngineCapacity('t', 90_000, 3000)
+    const b = chatBudget('t', 3000)
+    expect(b.threshold).toBe(Math.floor(31_423 * 0.6))
+    expect(b.keep).toBeLessThan(b.threshold)
+    expect(b.summaryInput).toBeLessThan(31_423)
+    expect(chatBudget('other', 3000)).toEqual(DEFAULT_CHAT_BUDGET)
+    expect(chatBudget('t', 3000 + ENGINE_CAPACITY_TTL_MS)).toEqual(DEFAULT_CHAT_BUDGET)
+    clearEngineCapacity()
+  })
+})
+
+describe('trimToolOutputs', () => {
+  const research = (): UIMessage[] => [
+    msg('u1', 'user', 20),
+    {
+      id: 'a1',
+      role: 'assistant',
+      parts: Array.from({ length: 6 }, (_, k) => ({
+        type: 'tool-web_fetch',
+        toolCallId: `t${k}`,
+        state: 'output-available',
+        input: { url: `https://e.x/${k}` },
+        output: `page ${k} ` + 'p'.repeat(40_000),
+      })),
+    } as unknown as UIMessage,
+  ]
+
+  it('leaves a chat under the budget as it is', () => {
+    const chat = research()
+    expect(trimToolOutputs(chat, 1_000_000)).toBe(chat)
+  })
+
+  it('cuts the older outputs to fit, keeping the two newest and the chat itself whole', () => {
+    const chat = research()
+    const out = trimToolOutputs(chat, 30_000)
+    const outputs = (out[1].parts as Array<{ output: string }>).map((p) => p.output)
+    expect(outputs.slice(0, 4).every((o) => o.endsWith(TRIMMED_TOOL_OUTPUT_NOTE))).toBe(true)
+    expect(outputs[0].startsWith('page 0 ')).toBe(true)
+    expect(outputs.slice(4).every((o) => o.length > 40_000)).toBe(true)
+    // What the chat keeps is untouched.
+    expect((chat[1].parts[0] as { output: string }).output.length).toBeGreaterThan(40_000)
   })
 })

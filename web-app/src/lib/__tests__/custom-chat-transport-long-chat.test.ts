@@ -179,6 +179,8 @@ import {
   SUMMARIZER_SYSTEM,
   SUMMARIZE_INSTRUCTION,
   SUMMARY_INPUT_TOKENS,
+  clearEngineCapacity,
+  noteEngineCapacity,
 } from '../longChatCompaction'
 
 const big = (n: number) => 'x'.repeat(n)
@@ -261,6 +263,29 @@ describe('CustomChatTransport long-chat compaction', () => {
     await drain(await send(transport, [...chat, user('u8', 'alo')]))
     expect(generateTextCalls).toHaveLength(1)
     expect(sentText(streamTextCalls[0])).not.toContain('question 0')
+  })
+
+  it('fits a chat to what Splash said it holds now, long before 300K', async () => {
+    // ~60K tokens; Splash said it holds 31K for this chat.
+    const chat: UIMessage[] = []
+    for (let i = 0; i < 6; i++) {
+      chat.push(user(`u${i}`, `question ${i}`))
+      chat.push(assistant(`a${i}`, big(35_000)))
+    }
+    noteEngineCapacity('thread-1', 31_423)
+    try {
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      await drain(await send(transport, [...chat, user('u6', 'alo')]))
+      expect(generateTextCalls).toHaveLength(1)
+      const asked = generateTextCalls[0].messages as Array<{ content: string }>
+      const askedTokens = asked.reduce((a, m) => a + m.content.length, 0) / 3.5
+      expect(askedTokens).toBeLessThan(31_423)
+      const sent = sentText(streamTextCalls[0])
+      expect(sent).not.toContain('question 0')
+      expect(sent.length / 3.5).toBeLessThan(31_423)
+    } finally {
+      clearEngineCapacity()
+    }
   })
 
   it('sends the chat in full when summarizing fails', async () => {
