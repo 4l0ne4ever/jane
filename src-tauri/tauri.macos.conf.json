@@ -52,7 +52,8 @@
       "resources/bin/uv"
     ],
     "macOS": {
-      "entitlements": "./Entitlements.plist"
+      "entitlements": "./Entitlements.plist",
+      "hardenedRuntime": false
     }
   }
 }

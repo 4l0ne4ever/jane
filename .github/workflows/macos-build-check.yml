@@ -1,0 +1,20 @@
+name: macOS build check
+
+# Builds the stable macOS app exactly as a release does, without publishing
+# anything, to try a change to the macOS build (its signing, say) before a tag.
+# The installers are kept as the run's artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    uses: ./.github/workflows/template-tauri-build-macos-external.yml
+    secrets: inherit
+    with:
+      ref: ${{ github.ref }}
+      new_version: 0.0.0-check
+      channel: stable

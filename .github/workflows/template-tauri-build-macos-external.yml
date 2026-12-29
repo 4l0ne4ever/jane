@@ -40,6 +40,10 @@ on:
         required: false
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
         required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
 jobs:
   build-macos-external:
     runs-on: ${{ inputs.runner }}
@@ -137,15 +141,47 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
+      # Jane is not signed by Apple, but it is signed by one self-signed
+      # certificate every release, so its code identity stays the same across
+      # updates. macOS ties a Keychain item's "Always Allow" to that identity:
+      # with an ad-hoc signature every update was a new app and asked again.
+      # codesign refuses a certificate the machine does not trust, so the
+      # runner trusts the public half committed in .github/signing.
+      - name: Trust Jane's code-signing certificate
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::warning::APPLE_CERTIFICATE is not set, so the app is ad-hoc signed and Keychain asks again after every update"
+            exit 0
+          fi
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain .github/signing/jane-self-signed.pem
+          echo "APPLE_SIGNING_IDENTITY=Jane Self-Signed" >> "$GITHUB_ENV"
+
       - name: Build app
         run: |
           make build
         env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           NODE_OPTIONS: "--max-old-space-size=4196"
           APP_PATH: '.'
           AUTO_UPDATER_DISABLED: ${{ inputs.disable_updater && 'true' || 'false' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Check the app's signature
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        shell: bash
+        run: |
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
+          codesign --verify --strict "$app"
+          info=$(codesign -dv --verbose=2 "$app" 2>&1)
+          echo "$info"
+          echo "$info" | grep -q "^Authority=Jane Self-Signed$" || { echo "::error::$app is not signed by Jane Self-Signed"; exit 1; }
+          codesign -dr - "$app"
 
       # The bundle is universal but the engine build is host-arch, so name the
       # slice that is actually covered instead of shipping the gap silently.
