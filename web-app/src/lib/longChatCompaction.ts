@@ -382,3 +382,37 @@ export function trimToolOutputs(messages: UIMessage[], budget: number): UIMessag
   }
   return out
 }
+
+/** How many times in a row a turn Splash refused is sent again, cut to fit. */
+export const CAPACITY_RETRIES = 2
+
+const capacityRetry = new Map<string, { pending: boolean; attempts: number }>()
+
+/** Splash refused this chat's prompt for its size: send it again, cut to fit. */
+export function markCapacityRetry(threadId: string | undefined): void {
+  if (!threadId) return
+  const known = capacityRetry.get(threadId)
+  capacityRetry.set(threadId, { pending: true, attempts: known?.attempts ?? 0 })
+}
+
+/**
+ * Whether the turn that just failed is to be sent again as it stands (what
+ * its tools found kept) rather than shown as an error: once per refusal, up
+ * to [CAPACITY_RETRIES] in a row.
+ */
+export function takeCapacityRetry(threadId: string | undefined): boolean {
+  if (!threadId) return false
+  const known = capacityRetry.get(threadId)
+  if (!known?.pending) return false
+  if (known.attempts >= CAPACITY_RETRIES) {
+    capacityRetry.set(threadId, { pending: false, attempts: known.attempts })
+    return false
+  }
+  capacityRetry.set(threadId, { pending: false, attempts: known.attempts + 1 })
+  return true
+}
+
+/** A reply came through: the next refusal starts counting again. */
+export function resetCapacityRetries(threadId: string | undefined): void {
+  if (threadId) capacityRetry.delete(threadId)
+}

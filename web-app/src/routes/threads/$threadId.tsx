@@ -145,6 +145,8 @@ import {
   readCtxLen,
 } from '@/lib/llamacppRouterProps'
 import { normalizeAppError } from '@/utils/appError'
+import { toast } from 'sonner'
+import { takeCapacityRetry } from '@/lib/longChatCompaction'
 
 const CHAT_STATUS = {
   STREAMING: 'streaming',
@@ -2476,6 +2478,15 @@ function ThreadDetail() {
   // before streaming starts).
   useEffect(() => {
     if (!error) return
+    // Splash refused the prompt for what its SSD cache holds now, and the
+    // chat is cut to fit on the next send: send the turn again as it stands,
+    // so the pages its tools already read are kept, instead of an error that
+    // only Regenerate (the whole turn again) gets past.
+    if (takeCapacityRetry(threadId)) {
+      toast.info(t('jane:longChat.engineFullRetrying'))
+      void sendMessage()
+      return
+    }
     let targetId: string | undefined
     let lastUserIdx = -1
     for (let i = chatMessages.length - 1; i >= 0; i--) {
@@ -2541,7 +2552,7 @@ function ThreadDetail() {
         })
       }
     }
-  }, [status, error, threadId, chatMessages, updateMessage])
+  }, [status, error, threadId, chatMessages, updateMessage, sendMessage, t])
 
   // Persist whenever the user message lands in useMessages — covers the race
   // where the stamping effect ran before addMessage's commit was observable.

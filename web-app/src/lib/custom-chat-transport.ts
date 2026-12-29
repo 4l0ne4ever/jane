@@ -73,7 +73,9 @@ import {
   SUMMARIZER_SYSTEM,
   applyStoredSummary,
   chatBudget,
+  markCapacityRetry,
   noteEngineCapacity,
+  resetCapacityRetries,
   parseEngineCapacity,
   trimToolOutputs,
   cleanSummary,
@@ -1977,6 +1979,7 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         const capacity = parseEngineCapacity(baseMessage)
         if (capacity) {
           noteEngineCapacity(threadId, capacity.holds)
+          markCapacityRetry(threadId)
           return i18n.t('jane:longChat.engineFull', {
             request: capacity.request.toLocaleString(),
             holds: capacity.holds.toLocaleString(),
@@ -1989,8 +1992,11 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         }
         return baseMessage
       },
-      onFinish: ({ responseMessage }) => {
+      onFinish: ({ responseMessage, isAborted }) => {
         this.releaseStream(threadId, myGeneration)
+        if (responseMessage && !isAborted && responseMessage.parts.length > 0) {
+          resetCapacityRetries(threadId)
+        }
         if (responseMessage) {
           const metadata = responseMessage.metadata as
             | Record<string, unknown>

@@ -16,6 +16,10 @@ import {
   ENGINE_CAPACITY_TTL_MS,
   trimToolOutputs,
   TRIMMED_TOOL_OUTPUT_NOTE,
+  CAPACITY_RETRIES,
+  markCapacityRetry,
+  takeCapacityRetry,
+  resetCapacityRetries,
   planLongChatCut,
   summaryMessages,
 } from '../longChatCompaction'
@@ -189,5 +193,24 @@ describe('trimToolOutputs', () => {
     expect(outputs.slice(4).every((o) => o.length > 40_000)).toBe(true)
     // What the chat keeps is untouched.
     expect((chat[1].parts[0] as { output: string }).output.length).toBeGreaterThan(40_000)
+  })
+})
+
+describe('sending a refused turn again', () => {
+  it('sends it again once per refusal, a few times in a row at most', () => {
+    resetCapacityRetries('r')
+    expect(takeCapacityRetry('r')).toBe(false)
+    for (let i = 0; i < CAPACITY_RETRIES; i++) {
+      markCapacityRetry('r')
+      expect(takeCapacityRetry('r')).toBe(true)
+      expect(takeCapacityRetry('r')).toBe(false)
+    }
+    markCapacityRetry('r')
+    expect(takeCapacityRetry('r')).toBe(false)
+    // A reply that came through starts the count again.
+    resetCapacityRetries('r')
+    markCapacityRetry('r')
+    expect(takeCapacityRetry('r')).toBe(true)
+    resetCapacityRetries('r')
   })
 })
