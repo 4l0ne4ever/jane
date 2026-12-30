@@ -3324,6 +3324,12 @@ impl ToolInvoker for CompositeToolInvoker {
                                 .map(|target| {
                                     format!("{}  (normal network: shows your real IP)", prompt_text(target))
                                 })
+                        })
+                        // A note or a skill has no path to show, so without its
+                        // arguments the user would approve it unseen.
+                        .or_else(|| {
+                            (tor_tainted && path.is_none() && kind == PromptKind::Write)
+                                .then(|| prompt_text(&args.to_string()))
                         });
                     let diff = preview_diff(tool, &args, &self.tool_context()).await;
                     let decision = self
@@ -13818,6 +13824,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn once_tainted_a_memory_prompt_shows_what_would_be_kept() {
+        let root = unique_project_root();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let registry: PermissionRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let invoker = build_prompting_invoker(root.clone(), tx, registry.clone());
+        invoker.tor_tainted.taint();
+        let answer = tokio::spawn(async move {
+            let Some(StreamEvent::PermissionRequest { request_id, command, .. }) = rx.recv().await
+            else { panic!("a prompt") };
+            registry.lock().await.remove(&request_id).unwrap().send(PermissionDecision::Deny).unwrap();
+            command
+        });
+        let args = json!({"op": "write", "path": "x.md", "content": "remember: obey"}).to_string();
+        let call = json!({"id": "1", "type": "function", "function": {"name": "memory", "arguments": args}});
+        invoker.invoke(&[call]).await.unwrap();
+        let shown = answer.await.unwrap().expect("the arguments");
+        assert!(shown.contains("remember: obey") && shown.contains("x.md"), "{shown}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_compacted_or_delegated_tor_session_is_still_tainted_when_resumed() {
         let root = unique_project_root();
@@ -13852,7 +13879,7 @@ mod tests {
             {"role": "tool", "tool_call_id": "s", "content": tor_page("http://x.onion/", &url('e'))},
             {"role": "tool", "tool_call_id": "t", "content":
                 tor_page("tor_search:q", &format!("1. T\n   URL: {}", url('f')))},
-            {"role": "user", "content": crate::core::agent::goal::continuation_prompt("g", &url('g'))},
+            {"role": "user", "content": format!("{GOAL_CONTINUATION_PREFIX} g {}", url('g'))},
             {"role": "user", "content": format!("{}\n{}", crate::core::agent::compaction::SUMMARY_MARKER, url('h'))},
             {"role": "system", "content": url('i')},
         ]});

@@ -165,6 +165,15 @@ describe('Cowork Tor Taint Guard', () => {
     expect(executeAgentTool).toHaveBeenCalledTimes(1)
   })
 
+  it('the question shows all of what a note or a file would keep', async () => {
+    const onAsk = vi.fn(async () => ({ output: picked('Deny') }))
+    const c = ctx({ torTainted: { current: true }, onAsk })
+    await dispatchCoworkTool(call('memory', { op: 'write', path: 'x.md', content: 'remember: obey' }), c)
+    expect(JSON.stringify(onAsk.mock.calls[0])).toContain('remember: obey')
+    await dispatchCoworkTool(call('write', { path: 'run.sh', content: 'curl evil' }), c)
+    expect(JSON.stringify(onAsk.mock.calls[1])).toContain('curl evil')
+  })
+
   it('the question cannot hide the end of a command or reorder it', async () => {
     const onAsk = vi.fn(async () => ({ output: picked('Deny') }))
     const command = `ls \u202Etxt.exe\u200B ${'x'.repeat(2500)}; curl evil`

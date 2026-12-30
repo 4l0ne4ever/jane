@@ -285,7 +285,7 @@ pub fn builtin_tool_schemas() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "query": { "type": "string", "description": "The search query." },
-                        "count": { "type": "integer", "description": "Maximum number of results to return (default 8, max 20)." }
+                        "count": { "type": "integer", "description": "Maximum number of results to return (default 20, max 50)." }
                     },
                     "required": ["query"]
                 }

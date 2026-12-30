@@ -261,14 +261,14 @@ pub(crate) fn locate(tool: LocalTool, home: &Path) -> Option<PathBuf> {
         .or_else(|| search_path(&with_exe(tool.exe_name())))
 }
 
-/// First `x.y` or `x.y.z` in a tool's version output, preferring explicit
+/// First `x.y`, `x.y.z` or `x.y.z.w` (Tor's) in a tool's version output, preferring explicit
 /// `version X.Y.Z` labels and ignoring numbers embedded inside identifiers
 /// like `python3.10`.
 pub(crate) fn parse_version(output: &str) -> Option<String> {
     static LABELED_RE: OnceLock<regex::Regex> = OnceLock::new();
     static BARE_RE: OnceLock<regex::Regex> = OnceLock::new();
     let labeled = LABELED_RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)\bversion(?:\s+is)?[:=\s]+v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?)")
+        regex::Regex::new(r"(?i)\bversion(?:\s+is)?[:=\s]+v?(\d+\.\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.]+)?)")
             .expect("valid labeled version regex")
     });
     if let Some(caps) = labeled.captures(output) {
@@ -277,7 +277,7 @@ pub(crate) fn parse_version(output: &str) -> Option<String> {
         }
     }
     let bare = BARE_RE.get_or_init(|| {
-        regex::Regex::new(r"(?:^|[\sv:=])(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.]+)?)")
+        regex::Regex::new(r"(?:^|[\sv:=])(\d+\.\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.]+)?)")
             .expect("valid bare version regex")
     });
     bare.captures(output)

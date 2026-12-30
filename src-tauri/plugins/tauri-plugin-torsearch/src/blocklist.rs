@@ -187,6 +187,8 @@ pub fn parse_ahmia_list(text: &str) -> Result<HashSet<HostHash>, String> {
 pub struct Blocklist {
     ahmia: Arc<HashSet<HostHash>>,
     custom: HashSet<HostHash>,
+    /// The one host Ahmia's list does not apply to (see [`Self::for_engine`]).
+    engine: Option<String>,
 }
 
 impl Blocklist {
@@ -197,7 +199,16 @@ impl Blocklist {
             .iter()
             .filter_map(|e| parse_custom_entry(e).ok())
             .collect();
-        Self { ahmia, custom }
+        Self { ahmia, custom, engine: None }
+    }
+
+    /// The same list with the search engine at `url` let through, for the search
+    /// request alone. Ahmia lists the engines that index everything, so with it
+    /// on they could not be asked at all; what they answer is still filtered by
+    /// the full list. The user's own entries apply to an engine too.
+    pub fn for_engine(&self, url: &str) -> Self {
+        let engine = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        Self { engine, ..self.clone() }
     }
 
     pub fn ahmia_len(&self) -> usize {
@@ -206,9 +217,10 @@ impl Blocklist {
 
     /// Whether `host` (or a URL) is blocked under any of its lookup names.
     pub fn is_blocked_host(&self, host: &str) -> bool {
+        let is_engine = self.engine.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(host));
         lookup_names(host).iter().any(|name| {
             let hash = md5_of(name);
-            self.custom.contains(&hash) || self.ahmia.contains(&hash)
+            self.custom.contains(&hash) || (!is_engine && self.ahmia.contains(&hash))
         })
     }
 

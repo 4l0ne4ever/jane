@@ -213,6 +213,18 @@ if [ ! -f "$NEW/tor/tor" ]; then
 fi
 
 /bin/chmod 0755 "$NEW/tor/tor"
+# The macOS bundle ships a `tor` whose header was edited after it was signed,
+# and Apple Silicon kills such a program at launch. The archive has matched its
+# published hash by now, so an ad-hoc signature vouches for nothing new.
+if [ "$OS" = Darwin ] && ! /usr/bin/codesign --verify "$NEW/tor/tor" 2>/dev/null; then
+  /usr/bin/codesign --force --sign - "$NEW/tor/tor"
+fi
+# Run it before it replaces a copy that works.
+if ! "$NEW/tor/tor" --version; then
+  echo "The downloaded Tor does not run on this computer; nothing was changed." >&2
+  /bin/rm -rf "$NEW"
+  exit 1
+fi
 if [ -e "$TOR_DIR" ]; then
   # Keep the existing Tor state (guards, consensus cache) across upgrades.
   if [ -d "$TOR_DIR/state" ]; then
@@ -222,7 +234,6 @@ if [ -e "$TOR_DIR" ]; then
 fi
 /bin/mv "$NEW" "$TOR_DIR"
 /bin/rm -rf "$OLD"
-"$TOR_DIR/tor/tor" --version
 echo "Installed Tor Expert Bundle $VERSION in $TOR_DIR"
 "#;
 
@@ -2360,6 +2371,11 @@ mod tests {
         let replace = at(r#"/bin/mv "$NEW" "$TOR_DIR""#);
         assert!(meta < download && download < sums && sums < signature);
         assert!(signature < checksum && checksum < unpack && unpack < replace);
+        // Re-signed only once the hash matched, and run before it replaces
+        // anything: the macOS bundle's own signature is broken.
+        let resign = at("codesign --force --sign -");
+        let runs = at(r#"if ! "$NEW/tor/tor" --version"#);
+        assert!(checksum < resign && unpack < resign && resign < runs && runs < replace);
         // Every download is HTTPS-only, and the signer is the pinned key.
         assert!(script.contains("--proto =https"));
         assert!(script.contains(r#"VALIDSIG .* $TOR_SIGNING_KEY_FPR\$"#));
@@ -2405,10 +2421,7 @@ mod tests {
                 .output()
                 .unwrap();
             let got = String::from_utf8(out.stdout).unwrap();
-            assert_eq!(got == input, kept, "{input:?} -> {got:?}");
-            if !kept {
-                assert_eq!(got, "", "{input:?}");
-            }
+            assert_eq!(got, if kept { input } else { "" }, "{input:?}");
         }
     }
 

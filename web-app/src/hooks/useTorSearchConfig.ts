@@ -62,7 +62,7 @@ export const TOR_SEARCH_PROVIDERS: readonly TorSearchProviderMeta[] = [
     id: 'auto',
     label: 'Auto (Federated)',
     description:
-      'Queries multiple .onion engines (Torch, Haystak, Tor66, Ahmia) over Tor and deduplicates results.',
+      'Queries multiple .onion engines (Torch, Tor66, Ahmia) over Tor and deduplicates results.',
   },
   {
     id: 'torch',

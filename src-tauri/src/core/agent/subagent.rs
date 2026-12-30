@@ -5788,15 +5788,23 @@ pub(crate) mod tests {
             provider_configs: Arc::new(tokio::sync::Mutex::new(
                 HashMap::<String, ProviderConfig>::new(),
             )),
+            #[cfg(not(feature = "cli"))]
+            llama_state: Default::default(),
+            #[cfg(not(feature = "cli"))]
+            mlx_sessions: Default::default(),
             mcp_servers: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             mcp_settings: Arc::new(tokio::sync::Mutex::new(McpSettings::default())),
             jan_data_folder: std::env::temp_dir().to_string_lossy().into_owned(),
             permissions: ToolPermissions::allow_all(),
             project_root: Some(root.to_path_buf()),
             permission_requests: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            #[cfg(feature = "cli")]
             host_tools: crate::core::agent::host_tools::HostToolSet::new(),
+            #[cfg(feature = "cli")]
             host_tool_requests: crate::core::agent::host_tools::new_registry(),
+            #[cfg(feature = "cli")]
             host_owns_gate: false,
+            #[cfg(feature = "cli")]
             host_tool_route: None,
             ask_requests: None,
             todo_registry: None,

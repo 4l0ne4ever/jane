@@ -7,11 +7,12 @@
 
 use std::collections::HashSet;
 
-use futures_util::future::join_all;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::OnceLock;
+use std::time::Duration;
 use url::Url;
 
 use crate::blocklist::{self, Blocklist, BlocklistConfig};
@@ -22,8 +23,14 @@ use crate::sanitize::{
 };
 use crate::transport::{resolve_socks5h_proxy, tor_get, vet_tor_target, REQUEST_TIMEOUT_SECS};
 
-pub const SEARCH_DEFAULT_COUNT: u32 = 8;
-pub const SEARCH_MAX_COUNT: u32 = 20;
+pub const SEARCH_DEFAULT_COUNT: u32 = 20;
+pub const SEARCH_MAX_COUNT: u32 = 50;
+/// Results taken from one engine's page, before blocked ones are dropped and the
+/// rest is cut to what was asked for.
+const ENGINE_PAGE_RESULTS: usize = 100;
+/// How much longer the other engines get once one has answered with results, so
+/// an engine that is down does not hold up every search.
+const ENGINE_GRACE: Duration = Duration::from_secs(20);
 const ENGINE_SEARCH_TIMEOUT_SECS: u64 = 25;
 
 // Official v3 `.onion` search endpoints (all routed strictly over Tor SOCKS5h).
@@ -200,6 +207,41 @@ fn floor_char_boundary(s: &str, index: usize) -> usize {
         i -= 1;
     }
     i
+}
+
+/// The hidden fields of Ahmia's search form as `&name=value`. Only short plain
+/// tokens are taken, so the page cannot put anything else in the address.
+fn ahmia_form_fields(html: &str) -> String {
+    static FORM_RE: OnceLock<Regex> = OnceLock::new();
+    static INPUT_RE: OnceLock<Regex> = OnceLock::new();
+    static ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    let form_re = FORM_RE.get_or_init(|| {
+        Regex::new(r#"(?is)<form\b[^>]*action\s*=\s*['"]/search/?['"][^>]*>(.*?)</form>"#).expect("valid form regex")
+    });
+    let input_re = INPUT_RE.get_or_init(|| Regex::new(r"(?is)<input\b[^>]*>").expect("valid input regex"));
+    let attr_re = ATTR_RE.get_or_init(|| {
+        Regex::new(r#"(?is)\b(type|name|value)\s*=\s*['"]([^'"]*)['"]"#).expect("valid attribute regex")
+    });
+    let plain = |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    let Some(form) = form_re.captures(html) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for input in input_re.find_iter(&form[1]).take(8) {
+        let (mut kind, mut name, mut value) = ("", "", "");
+        for cap in attr_re.captures_iter(input.as_str()) {
+            let (_, [key, val]) = cap.extract();
+            match key.to_ascii_lowercase().as_str() {
+                "type" => kind = val,
+                "name" => name = val,
+                _ => value = val,
+            }
+        }
+        if kind.eq_ignore_ascii_case("hidden") && plain(name) && plain(value) && name != "q" {
+            out.push_str(&format!("&{name}={value}"));
+        }
+    }
+    out
 }
 
 /// Parse Ahmia `.onion` HTML results (`<li class="result">...`).
@@ -408,12 +450,36 @@ async fn query_single_engine(
     blocklist: Option<&Blocklist>,
 ) -> Result<Vec<TorSearchResult>, String> {
     let encoded = encode_query(query);
+    let built_in = match engine {
+        "torch" => Some(TORCH_ONION),
+        "haystak" => Some(HAYSTAK_ONION),
+        "tor66" => Some(TOR66_ONION),
+        "duckduckgo" => Some(DDG_ONION),
+        "ahmia" => Some(AHMIA_ONION),
+        _ => None,
+    };
+    let for_engine = built_in.and_then(|url| blocklist.map(|b| b.for_engine(url)));
+    let blocklist = for_engine.as_ref().or(blocklist);
+    if built_in.is_some_and(|url| blocklist.is_some_and(|b| b.is_blocked_url(url))) {
+        return Err(format!("the search engine {engine} is on the user's own blocklist"));
+    }
     match engine {
         "ahmia" => {
-            let url = format!("{AHMIA_ONION}/search/?q={encoded}");
+            // The search form carries a hidden field that changes with time, and
+            // a search without it is sent back to the front page. So submit the
+            // form as a browser does: load it, then send its fields.
+            let home = tor_get(AHMIA_ONION, socks5h_url, false, ENGINE_SEARCH_TIMEOUT_SECS, blocklist).await?;
+            if home.status >= 400 {
+                return Err(format!("Ahmia (.onion) returned HTTP {}", home.status));
+            }
+            let hidden = ahmia_form_fields(&home.body_text);
+            let url = format!("{AHMIA_ONION}/search/?q={encoded}{hidden}");
             let resp = tor_get(&url, socks5h_url, false, ENGINE_SEARCH_TIMEOUT_SECS, blocklist).await?;
             if resp.status >= 400 {
                 return Err(format!("Ahmia (.onion) returned HTTP {}", resp.status));
+            }
+            if !Url::parse(&resp.final_url).is_ok_and(|u| u.path().starts_with("/search")) {
+                return Err("Ahmia (.onion) did not accept the search and returned its front page".into());
             }
             Ok(parse_ahmia_html(&resp.body_text, count))
         }
@@ -446,6 +512,10 @@ async fn query_single_engine(
             let resp = tor_get(&url, socks5h_url, false, ENGINE_SEARCH_TIMEOUT_SECS, blocklist).await?;
             if resp.status >= 400 {
                 return Err(format!("DuckDuckGo (.onion) returned HTTP {}", resp.status));
+            }
+            // Its "are you human" page, which holds no results. Not an empty answer.
+            if resp.status == 202 {
+                return Err("DuckDuckGo (.onion) asked for a human check instead of answering. Try again later or use another engine".into());
             }
             Ok(parse_ddg_html(&resp.body_text, count))
         }
@@ -514,11 +584,7 @@ pub async fn execute_tor_search(
     let limit = clamp_count(count) as usize;
     let (socks5h_url, _, _) = resolve_socks5h_proxy(config.socks_proxy.as_deref()).await?;
     let blocklist = blocklist::resolve(&config.blocklist, &socks5h_url).await?;
-    let results = search_engines(query, limit, &socks5h_url, config, blocklist.as_ref()).await?;
-    Ok(match &blocklist {
-        Some(bl) => filter_blocked(results, bl),
-        None => results,
-    })
+    search_engines(query, limit, &socks5h_url, config, blocklist.as_ref()).await
 }
 
 /// Search results with every blocked result dropped, and any blocked `.onion`
@@ -537,6 +603,47 @@ fn filter_blocked(results: Vec<TorSearchResult>, bl: &Blocklist) -> Vec<TorSearc
         .collect()
 }
 
+/// One engine's results without the blocked ones.
+async fn query_filtered(
+    engine: &str,
+    query: &str,
+    socks5h_url: &str,
+    endpoint: Option<&str>,
+    allow_clearweb: bool,
+    blocklist: Option<&Blocklist>,
+) -> Result<Vec<TorSearchResult>, String> {
+    let results =
+        query_single_engine(engine, query, ENGINE_PAGE_RESULTS, socks5h_url, endpoint, allow_clearweb, blocklist).await?;
+    Ok(match blocklist {
+        Some(bl) => filter_blocked(results, bl),
+        None => results,
+    })
+}
+
+/// Every answer in the order asked. Once one satisfies `enough`, the rest get
+/// `grace` more; what is still missing then is `None`.
+async fn gather_with_grace<T>(
+    futures: Vec<impl std::future::Future<Output = T>>,
+    grace: Duration,
+    enough: impl Fn(&T) -> bool,
+) -> Vec<Option<T>> {
+    let mut out: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    let mut pending: FuturesUnordered<_> =
+        futures.into_iter().enumerate().map(|(i, f)| async move { (i, f.await) }).collect();
+    let mut deadline = None;
+    loop {
+        let next = match deadline {
+            None => pending.next().await,
+            Some(at) => tokio::time::timeout_at(at, pending.next()).await.unwrap_or(None),
+        };
+        let Some((i, answer)) = next else { return out };
+        if deadline.is_none() && enough(&answer) {
+            deadline = Some(tokio::time::Instant::now() + grace);
+        }
+        out[i] = Some(answer);
+    }
+}
+
 async fn search_engines(
     query: &str,
     limit: usize,
@@ -553,30 +660,35 @@ async fn search_engines(
         .unwrap_or_else(|| "auto".to_string());
 
     if engine != "auto" {
-        return query_single_engine(
+        let mut results = query_filtered(
             &engine,
             query.trim(),
-            limit,
             socks5h_url,
             config.endpoint.as_deref(),
             config.allow_clearweb,
             blocklist,
         )
-        .await;
+        .await?;
+        results.truncate(limit);
+        return Ok(results);
     }
 
     // Federated mode: fan out across multiple uncensored + indexed .onion engines
     // concurrently, each on its own Tor circuit. Succeeds if any engine responds.
-    let engines = ["torch", "haystak", "tor66", "ahmia"];
-    let futures = engines.iter().map(|&eng| {
-        query_single_engine(eng, query.trim(), limit, socks5h_url, None, false, blocklist)
-    });
-    let outcomes = join_all(futures).await;
+    // Not Haystak: its service has been unreachable (no descriptor on the Tor
+    // network), and each search would wait for it. It can still be chosen alone.
+    let engines = ["torch", "tor66", "ahmia"];
+    let futures = engines
+        .iter()
+        .map(|&eng| query_filtered(eng, query.trim(), socks5h_url, None, false, blocklist))
+        .collect();
+    let outcomes =
+        gather_with_grace(futures, ENGINE_GRACE, |r| r.as_ref().is_ok_and(|l| !l.is_empty())).await;
 
     let mut per_engine: Vec<Vec<TorSearchResult>> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for (eng, res) in engines.iter().zip(outcomes) {
-        match res {
+        match res.unwrap_or_else(|| Err("no answer in time".into())) {
             Ok(list) => per_engine.push(list),
             Err(e) => {
                 log::debug!("tor_search [{eng}] failed: {e}");
@@ -739,6 +851,60 @@ pub async fn execute_tor_fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ahmia_form_fields_take_only_plain_hidden_tokens() {
+        let form = |inner: &str| format!(r#"<form id="searchForm" action="/search/" method="get">{inner}</form>"#);
+        let real = form(r#"<input id="id_q" type="search" name="q" title="q"><input type="hidden" name="5eabeb" value="4b782e"><input type="submit" value="Search">"#);
+        assert_eq!(ahmia_form_fields(&real), "&5eabeb=4b782e");
+        for inner in [
+            r#"<input type="hidden" name="q" value="other">"#,
+            r#"<input type="hidden" name="a&b" value="1">"#,
+            r#"<input type="hidden" name="a" value="x y#z">"#,
+            r#"<input type="hidden" name="a" value="">"#,
+        ] {
+            assert_eq!(ahmia_form_fields(&form(inner)), "", "{inner}");
+        }
+        assert_eq!(ahmia_form_fields("<p>no form</p>"), "");
+    }
+
+    #[tokio::test]
+    async fn a_listed_engine_is_asked_but_its_listed_results_are_dropped() {
+        let host = |c: char| format!("{}.onion", c.to_string().repeat(56));
+        let torch = Url::parse(TORCH_ONION).unwrap().host_str().unwrap().to_string();
+        let ahmia: HashSet<_> = [&torch, &host('b')].iter().map(|h| blocklist::md5_of(h)).collect();
+        let bl = Blocklist::new(std::sync::Arc::new(ahmia), &[]);
+        assert!(bl.is_blocked_host(&torch), "tor_fetch still may not open it");
+        let asked = bl.for_engine(TORCH_ONION);
+        assert!(!asked.is_blocked_host(&torch));
+        assert!(asked.is_blocked_host(&host('b')), "a redirect elsewhere is still checked");
+        let result = |c| TorSearchResult {
+            title: "t".into(), url: format!("http://{}/", host(c)), snippet: format!("see {}", host('b')),
+            engine: None, published_at: None,
+        };
+        let kept = filter_blocked(vec![result('a'), result('b')], &bl);
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].url.contains(&host('a')) && !kept[0].snippet.contains(&host('b')));
+
+        // The user's own entry wins over the exemption.
+        let own = Blocklist::new(Default::default(), &[TORCH_ONION.to_string()]);
+        let err = query_single_engine("torch", "x", 5, "socks5h://127.0.0.1:1", None, false, Some(&own)).await.unwrap_err();
+        assert!(err.contains("torch is on the user's own blocklist"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_is_down_does_not_hold_up_the_others() {
+        let after = |ms: u64, v: u32| async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            v
+        };
+        let grace = Duration::from_millis(300);
+        let got = gather_with_grace(vec![after(60_000, 1), after(10, 2), after(60, 3)], grace, |v| *v > 0).await;
+        assert_eq!(got, [None, Some(2), Some(3)]);
+        // An empty answer does not start the clock.
+        let got = gather_with_grace(vec![after(600, 1), after(1, 0)], grace, |v| *v > 0).await;
+        assert_eq!(got, [Some(1), Some(0)]);
+    }
 
     #[test]
     fn parses_ahmia_html_and_unwraps_redirect_url() {

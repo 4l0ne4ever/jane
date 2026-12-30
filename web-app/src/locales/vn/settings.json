@@ -396,7 +396,7 @@
     "taintGuard": "Tor Taint Guard (Bảo vệ phiên)",
     "taintGuardDesc": "Khuyên bật. Sau khi tor_search hoặc tor_fetch chạy trong hội thoại, mọi tool ghi file, sửa memory, chạy lệnh shell, gọi MCP hoặc vào web thường (web_search, web_fetch, vốn để lộ IP thật) đều phải hỏi bạn từng lần. Khi đó tor_fetch chỉ mở địa chỉ đã có trong kết quả tìm kiếm, trên trang đã đọc, hoặc do bạn gõ, để trang độc không tuồn được dữ liệu của bạn qua địa chỉ.",
     "blocklist": "Chặn trang lạm dụng tình dục trẻ em",
-    "blocklistDesc": "Khuyên bật. Dùng danh sách công khai của Ahmia gồm các hidden service lạm dụng tình dục trẻ em (chỉ có mã băm, không có link), cộng với danh sách riêng của bạn. Danh sách được kiểm tra trước mọi kết nối, ở mỗi bước redirect và với từng kết quả tìm kiếm; địa chỉ bị chặn xuất hiện trong trang sẽ bị ẩn đi. Danh sách chỉ được tải qua Tor và tự cập nhật hằng tuần.",
+    "blocklistDesc": "Khuyên bật. Dùng danh sách công khai của Ahmia gồm các hidden service lạm dụng tình dục trẻ em (chỉ có mã băm, không có link), cộng với danh sách riêng của bạn. Danh sách được kiểm tra trước mọi kết nối, ở mỗi bước redirect và với từng kết quả tìm kiếm; địa chỉ bị chặn xuất hiện trong trang sẽ bị ẩn đi. Các máy tìm kiếm có sẵn cũng nằm trong danh sách này (vì chúng lập chỉ mục mọi thứ): vẫn tìm được, và kết quả của chúng vẫn bị lọc. Danh sách chỉ được tải qua Tor và tự cập nhật hằng tuần.",
     "blocklistStatus": "{{count}} mục, cập nhật {{date}}",
     "blocklistMissing": "Chưa tải về: sẽ tự tải qua Tor ở lần dùng đầu, hoặc bấm Cập nhật ngay.",
     "blocklistStale": "Đã cũ hơn 7 ngày; sẽ tự cập nhật ở lần dùng tới.",

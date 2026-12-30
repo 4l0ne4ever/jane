@@ -67,10 +67,16 @@ function taintedCallTarget(call: PendingToolCall): string {
     call.input && typeof call.input === 'object'
       ? (call.input as Record<string, unknown>)
       : {}
-  const value = ['command', 'url', 'query', 'path', 'name', 'op']
-    .map((k) => input[k])
-    .find((v): v is string => typeof v === 'string' && v.trim() !== '')
-  if (!value) return ''
+  // The one argument that says it all for a tool we know; everything for any
+  // other (a note, a skill, a file), where the rest is what would be kept.
+  const key = ['command', 'url', 'query'].find(
+    (k) => typeof input[k] === 'string' && input[k].trim() !== ''
+  )
+  const known =
+    call.toolName === 'shell' || leavesOverNormalNetwork(call.toolName)
+  const value =
+    known && key ? String(input[key]) : JSON.stringify(input)
+  if (value === '{}') return ''
   const line = value
     .replace(/\s+/g, ' ')
     // Invisible and direction-changing characters, which would make it read as

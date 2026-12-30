@@ -33,7 +33,7 @@ export const TOR_SEARCH_INPUT_SCHEMA = {
     query: { type: 'string', description: 'The search query.' },
     count: {
       type: 'integer',
-      description: 'Maximum number of results to return (default 8, max 20).',
+      description: 'Maximum number of results to return (default 20, max 50).',
     },
   },
   required: ['query'],
