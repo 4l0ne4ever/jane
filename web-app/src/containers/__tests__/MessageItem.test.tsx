@@ -32,16 +32,25 @@ vi.mock('@/hooks/useModelProvider', () => ({
 }))
 
 // Stub heavy children: RenderMarkdown
-vi.mock('../RenderMarkdown', () => ({
-  RenderMarkdown: ({ content, citableUrls }: any) => (
-    <div
-      data-testid="render-markdown"
-      data-sources={citableUrls ? [...citableUrls.values()].join(' ') : ''}
-    >
-      {content}
-    </div>
-  ),
-}))
+vi.mock('../RenderMarkdown', async () => {
+  const { useTorSensitive } = await import('@/lib/torPrivacy')
+  const { useRemoteImagesAllowed } = await import('@/lib/extensions/remoteImages')
+  const RenderMarkdown = ({ content, citableUrls, noRemoteImages }: any) => {
+    const tor = useTorSensitive()
+    const remote = useRemoteImagesAllowed() && !noRemoteImages
+    return (
+      <div
+        data-testid="render-markdown"
+        data-sources={citableUrls ? [...citableUrls.values()].join(' ') : ''}
+        data-tor={String(tor)}
+        data-remote-images={String(remote)}
+      >
+        {content}
+      </div>
+    )
+  }
+  return { RenderMarkdown }
+})
 
 // Stub streamdown
 vi.mock('streamdown', () => ({
@@ -177,6 +186,33 @@ describe('MessageItem', () => {
       />
     )
     expect(screen.getByTestId('render-markdown')).toHaveTextContent('Hello assistant')
+  })
+
+  it('a message in a conversation that used Tor loads no remote image and copies links', () => {
+    const { rerender } = render(
+      <MessageItem
+        message={makeMsg() as any}
+        isFirstMessage
+        isLastMessage
+        status={'ready' as any}
+      />
+    )
+    const md = () => screen.getByTestId('render-markdown')
+    expect(md()).toHaveAttribute('data-tor', 'false')
+    expect(md()).toHaveAttribute('data-remote-images', 'true')
+    // The same message once the conversation used Tor: the memo must not
+    // keep the old render.
+    rerender(
+      <MessageItem
+        message={makeMsg() as any}
+        isFirstMessage
+        isLastMessage
+        status={'ready' as any}
+        torSensitive
+      />
+    )
+    expect(md()).toHaveAttribute('data-tor', 'true')
+    expect(md()).toHaveAttribute('data-remote-images', 'false')
   })
 
   it('renders user message in a bubble (no markdown renderer)', () => {

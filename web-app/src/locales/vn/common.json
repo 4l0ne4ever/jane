@@ -728,6 +728,7 @@
   "integrations": "Tích hợp",
   "claude_code": "Claude Code",
   "web_search": "Tìm kiếm web",
+  "tor_search": "Tor / Deep Web",
   "shell": "Shell",
   "browse": "Duyệt",
   "moreControls": "Thêm tuỳ chọn",
@@ -967,5 +968,8 @@
       "title": "Đã huỷ việc của Jane",
       "body": "{{name}} đã bị huỷ."
     }
-  }
+  },
+  "torLinkCopied": "Link này đến từ hội thoại đã dùng Tor. Link đã được copy thay vì mở: dán vào Tor Browser để giữ ẩn IP.",
+  "torPreviewBlocked": "Trang này được tạo trong hội thoại đã dùng Tor. Chạy nó có thể kết nối ra mạng thường và làm lộ IP thật, nên không tự mở.",
+  "torPreviewShow": "Vẫn mở bản xem trước"
 }

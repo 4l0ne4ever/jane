@@ -30,14 +30,16 @@ pub enum LocalTool {
     Lmstudio,
     Splash,
     Hf,
+    Tor,
 }
 
 impl LocalTool {
-    pub const ALL: [LocalTool; 4] = [
+    pub const ALL: [LocalTool; 5] = [
         LocalTool::Ollama,
         LocalTool::Lmstudio,
         LocalTool::Splash,
         LocalTool::Hf,
+        LocalTool::Tor,
     ];
 
     fn exe_name(self) -> &'static str {
@@ -46,6 +48,7 @@ impl LocalTool {
             LocalTool::Lmstudio => "lms",
             LocalTool::Splash => "splash",
             LocalTool::Hf => "hf",
+            LocalTool::Tor => "tor",
         }
     }
 
@@ -55,6 +58,7 @@ impl LocalTool {
             LocalTool::Lmstudio => &["version"],
             LocalTool::Splash => &["--version"],
             LocalTool::Hf => &["version"],
+            LocalTool::Tor => &["--version"],
         }
     }
 }
@@ -91,6 +95,19 @@ pub fn splash_tarball_url() -> String {
 /// Where Jane keeps its own copy of Splash.
 pub(crate) fn jane_splash_dir(home: &Path) -> PathBuf {
     home.join(".jane").join("splash")
+}
+
+/// Where Jane keeps its managed Tor Expert Bundle and state directory.
+pub(crate) fn jane_tor_dir(home: &Path) -> PathBuf {
+    home.join(".jane").join("tor")
+}
+
+/// Whether `path` (after resolving links) is inside Jane's own Tor copy.
+pub(crate) fn is_jane_managed_tor(path: &Path, home: &Path) -> bool {
+    let Ok(root) = jane_tor_dir(home).canonicalize() else {
+        return false;
+    };
+    path.canonicalize().is_ok_and(|p| p.starts_with(&root))
 }
 
 /// Splash.app, when installed. Its GUI executable is never run as the CLI.
@@ -191,6 +208,38 @@ pub(crate) fn known_locations(tool: LocalTool, home: &Path) -> Vec<PathBuf> {
             } else {
                 out.push(home.join(".hf-cli").join("venv").join("bin").join(&exe));
                 out.push(PathBuf::from("/opt/homebrew/bin").join(&exe));
+                out.push(PathBuf::from("/usr/local/bin").join(&exe));
+            }
+        }
+        LocalTool::Tor => {
+            // Jane's managed Tor Expert Bundle comes first so our SHA-256 verified
+            // copy takes precedence over stale system binaries.
+            out.push(jane_tor_dir(home).join("tor").join(&exe));
+            out.push(jane_tor_dir(home).join(&exe));
+            if cfg!(target_os = "macos") {
+                out.push(PathBuf::from("/opt/homebrew/bin/tor"));
+                out.push(PathBuf::from("/usr/local/bin/tor"));
+                out.push(PathBuf::from(
+                    "/Applications/Tor Browser.app/Contents/Resources/TorBrowser/Tor/tor",
+                ));
+                out.push(home.join(
+                    "Applications/Tor Browser.app/Contents/Resources/TorBrowser/Tor/tor",
+                ));
+            }
+            if cfg!(windows) {
+                if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                    out.push(
+                        PathBuf::from(local)
+                            .join("Tor Browser")
+                            .join("Browser")
+                            .join("TorBrowser")
+                            .join("Tor")
+                            .join(&exe),
+                    );
+                }
+            }
+            if cfg!(unix) {
+                out.push(PathBuf::from("/usr/bin").join(&exe));
                 out.push(PathBuf::from("/usr/local/bin").join(&exe));
             }
         }
@@ -318,5 +367,26 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join(with_exe("lms")), b"").unwrap();
         assert_eq!(locate(LocalTool::Lmstudio, dir.path()), Some(bin.join(with_exe("lms"))));
+    }
+
+    #[test]
+    fn tor_candidates_prefer_janes_managed_bundle() {
+        let home = Path::new("/Users/u");
+        let tor = known_locations(LocalTool::Tor, home);
+        assert_eq!(tor[0], home.join(".jane/tor/tor").join(with_exe("tor")));
+        assert_eq!(parse_version("Tor version 0.4.8.12.").as_deref(), Some("0.4.8.12"));
+    }
+
+    #[test]
+    fn recognises_janes_own_tor_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let tor_bin_dir = jane_tor_dir(dir.path()).join("tor");
+        std::fs::create_dir_all(&tor_bin_dir).unwrap();
+        let managed = tor_bin_dir.join(with_exe("tor"));
+        std::fs::write(&managed, b"").unwrap();
+        let other = dir.path().join(with_exe("tor"));
+        std::fs::write(&other, b"").unwrap();
+        assert!(is_jane_managed_tor(&managed, dir.path()));
+        assert!(!is_jane_managed_tor(&other, dir.path()));
     }
 }

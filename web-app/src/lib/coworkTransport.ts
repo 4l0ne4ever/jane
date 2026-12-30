@@ -145,6 +145,7 @@ export class CoworkChatTransport extends CustomChatTransport {
         ? this.config.subagentNames
         : [],
       webSearch: this.config.webSearch,
+      torSearch: this.config.torSearch,
       memoryCatalog: this.memoryCatalog,
       environment: this.environment,
     })

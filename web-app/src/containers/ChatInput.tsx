@@ -103,6 +103,7 @@ import JanBrowserExtensionDialog from '@/containers/dialogs/JanBrowserExtensionD
 import { useJanBrowserExtension } from '@/hooks/useJanBrowserExtension'
 import { useAgentMode } from '@/hooks/useAgentMode'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { useTorSearchConfig } from '@/hooks/useTorSearchConfig'
 import {
   expandPromptReferences,
   searchFiles,
@@ -267,6 +268,8 @@ const ChatInput = memo(function ChatInput({
   const showToolControls = ownsToolSet && !effectiveAgentMode
   const webSearchEnabled = useWebSearchConfig((s) => s.webSearchEnabled)
   const setWebSearchEnabled = useWebSearchConfig((s) => s.setWebSearchEnabled)
+  const torSearchEnabled = useTorSearchConfig((s) => s.enabled)
+  const setTorSearchEnabled = useTorSearchConfig((s) => s.setEnabled)
   const shellEnabled = useChatShell((s) => s.shellEnabled)
   const setShellEnabled = useChatShell((s) => s.setShellEnabled)
   // The shell is only ever offered where a sandbox can confine it, so the
@@ -2522,6 +2525,12 @@ const ChatInput = memo(function ChatInput({
                             {t('common:web_search')}
                           </DropdownMenuCheckboxItem>
                         )}
+                        {!effectiveAgentMode && selectedModel?.capabilities?.includes('tools') && (
+                          <DropdownMenuCheckboxItem indicatorAlign="right" checked={torSearchEnabled} onSelect={(event) => event.preventDefault()} disabled={isStreaming} onCheckedChange={(checked) => setTorSearchEnabled(checked === true)}>
+                            <img src="/images/model-provider/tor.svg" alt="" className="size-[18px] shrink-0" />
+                            {t('common:tor_search')}
+                          </DropdownMenuCheckboxItem>
+                        )}
                         {showToolControls &&
                           sandboxEnforcesShell &&
                           selectedModel?.capabilities?.includes('tools') && (
@@ -2781,6 +2790,42 @@ const ChatInput = memo(function ChatInput({
                                   ? t('common:web_search') +
                                     t('common:activeSuffix')
                                   : t('common:web_search')}
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+
+                      {!effectiveAgentMode &&
+                        selectedModel?.capabilities?.includes('tools') &&
+                        torSearchEnabled && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                className={cn(
+                                  torSearchEnabled && 'text-primary'
+                                )}
+                                aria-label={t('common:tor_search')}
+                                aria-pressed={torSearchEnabled}
+                                disabled={isStreaming}
+                                onClick={() =>
+                                  setTorSearchEnabled(!torSearchEnabled)
+                                }
+                              >
+                                <img
+                                  src="/images/model-provider/tor.svg"
+                                  alt=""
+                                  className="size-[18px] shrink-0"
+                                />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <p>
+                                {torSearchEnabled
+                                  ? t('common:tor_search') +
+                                    t('common:activeSuffix')
+                                  : t('common:tor_search')}
                               </p>
                             </TooltipContent>
                           </Tooltip>

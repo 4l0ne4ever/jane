@@ -121,6 +121,13 @@ import { monitorLaneFor, type MonitorLane } from '@/lib/coworkMonitor'
 import { CoworkParkedNotice } from '@/containers/CoworkParkedNotice'
 import type { MonitorView } from '@/types/coworkSession'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { useTorSearchConfig } from '@/hooks/useTorSearchConfig'
+import {
+  historyHasTorToolCall,
+  isTorTainted,
+  torSeenUrls,
+  torTaintRef,
+} from '@/lib/torSearchTool'
 import { MAX_AGENT_STEPS } from '@/lib/coworkBudget'
 import {
   abortRun,
@@ -377,6 +384,8 @@ export function CoworkPage() {
         : committedMessages,
     [viewingRun, committedMessages, liveMessages]
   )
+  // Once a Tor tool has run in the session, nothing shown in it may make this
+  // computer contact an address over the normal network.
   // Where the live tail begins. Every message from here on is mid-run: its
   // write parts may yet be rewritten, and a <SYSTEM> note (a subagent finishing,
   // a monitor matching) can split the turn so an earlier fragment is not the
@@ -419,6 +428,18 @@ export function CoworkPage() {
   const subagents = useMemo(
     () => liveSubagents ?? session?.subagents ?? [],
     [liveSubagents, session?.subagents]
+  )
+  // Once a Tor tool has run in the session, its own or a subagent's, nothing
+  // shown in it may make this computer contact an address over the normal
+  // network.
+  const sessionUsedTor = useMemo(
+    () =>
+      (session?.id ? isTorTainted(`cowork:${session.id}`) : false) ||
+      historyHasTorToolCall(uiMessages) ||
+      subagents.some((run) =>
+        historyHasTorToolCall(coworkTurnsToUIMessages(run.turns, run.runId))
+      ),
+    [session?.id, uiMessages, subagents]
   )
   // Monitors are the session's and outlive a run; the parked flag is run-only.
   const monitors = useCoworkRun(
@@ -684,6 +705,20 @@ export function CoworkPage() {
       // Read once per run, not subscribed: the advertised set is frozen for the
       // run anyway, so a mid-run flip in Settings would only desync the prompt.
       const webSearch = useWebSearchConfig.getState().webSearchEnabled
+      const torSearch = useTorSearchConfig.getState().enabled
+      // Session-scoped, not per run: a later turn reads the Tor pages an
+      // earlier one fetched, so it stays guarded (and a reloaded session
+      // whose history holds a Tor call starts guarded).
+      const torTainted = torTaintRef(`cowork:${sid}`, messages)
+      // A subagent's Tor call leaves only a `task` call in this history.
+      if (sessionUsedTor) torTainted.current = true
+      const torSeen = torSeenUrls(`cowork:${sid}`)
+      torSeen.noteHistory(messages)
+      for (const run of subagents) {
+        torSeen.noteHistory(coworkTurnsToUIMessages(run.turns, run.runId), {
+          typed: false,
+        })
+      }
       // One snapshot per run, shared with every child this run dispatches.
       const environment = await getCoworkEnvironment()
       const failedReadPaths = current?.planMode ? new Set<string>() : undefined
@@ -695,6 +730,7 @@ export function CoworkPage() {
         // a focused general-purpose subagent, as it does in Rust.
         allowSubagents: true,
         webSearch,
+        torSearch,
         workspacePath,
         readOnlyFolder: current?.folder ?? null,
       }
@@ -787,6 +823,9 @@ export function CoworkPage() {
                 planMode: runConfig.planMode,
                 failedReadPaths,
                 webSearch,
+                torSearch,
+                torTainted,
+                torSeen,
                 monitors: monitorLane,
                 onTodo: async (input) => {
                   const result = applyTodoOp(
@@ -947,6 +986,9 @@ export function CoworkPage() {
                             readOnlyFolder: current?.folder ?? null,
                             planMode: current?.planMode ?? false,
                             webSearch,
+                            torSearch,
+                            torTainted,
+                            torSeen,
                             // A child has no inbox for a watcher to ping.
                             monitors: null,
                             onTodo: async () => ({
@@ -1670,6 +1712,7 @@ export function CoworkPage() {
                         // turn into two assistant messages; the first is not
                         // an answer, so it gets no timestamp or actions row.
                         hideActions={uiMessages[i + 1]?.role === 'system'}
+                        torSensitive={sessionUsedTor}
                         onDelete={
                           message.role === 'user' && !sessionUnavailable
                             ? handleDeleteQuestion
@@ -1946,6 +1989,7 @@ export function CoworkPage() {
           <CoworkPreviewPanel
             roots={[folder, workspacePath]}
             path={rail.path}
+            torSensitive={sessionUsedTor}
             onClose={() => setRail(null)}
           />
         )}
@@ -1970,6 +2014,7 @@ export function CoworkPage() {
           <CoworkTasksPanel
             subagents={subagents}
             monitors={monitors}
+            torSensitive={sessionUsedTor}
             onClose={() => setRail(null)}
           />
         )}

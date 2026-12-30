@@ -7,6 +7,8 @@
 export type ToolOrigin =
   | { kind: 'web-search'; detail: string }
   | { kind: 'web-fetch' }
+  | { kind: 'tor-search'; detail: string }
+  | { kind: 'tor-fetch' }
   | { kind: 'rag' }
   | { kind: 'agent' }
   /** `task`: not a tool the workspace runs, but a whole nested agent. */
@@ -22,10 +24,16 @@ export type ToolOriginContext = {
   webSearchProviderLabel: string
   /** Whether built-in web search is on: it only owns a web tool name then. */
   webSearchEnabled: boolean
+  /** Display name of the configured Tor search engine, e.g. "Auto (Federated)". */
+  torSearchProviderLabel?: string
+  /** Whether built-in Tor search is on. */
+  torSearchEnabled?: boolean
 }
 
 export const WEB_SEARCH_TOOL = 'web_search'
 export const WEB_FETCH_TOOL = 'web_fetch'
+export const TOR_SEARCH_TOOL = 'tor_search'
+export const TOR_FETCH_TOOL = 'tor_fetch'
 export const TASK_TOOL = 'task'
 
 /**
@@ -42,6 +50,8 @@ export function resolveToolOrigin(
     isAgentTool,
     webSearchProviderLabel,
     webSearchEnabled,
+    torSearchProviderLabel = 'Tor',
+    torSearchEnabled = false,
   }: ToolOriginContext
 ): ToolOrigin | undefined {
   // With web search off nothing built-in was offered, so an MCP server's tool
@@ -52,6 +62,11 @@ export function resolveToolOrigin(
     return { kind: 'web-search', detail: webSearchProviderLabel }
   }
   if (toolName === WEB_FETCH_TOOL && builtinWins) return { kind: 'web-fetch' }
+  const torBuiltinWins = torSearchEnabled || !mcpServer
+  if (toolName === TOR_SEARCH_TOOL && torBuiltinWins) {
+    return { kind: 'tor-search', detail: torSearchProviderLabel }
+  }
+  if (toolName === TOR_FETCH_TOOL && torBuiltinWins) return { kind: 'tor-fetch' }
   // Dispatched by the surface rather than the plugin, so it is not in the agent
   // tool set and would otherwise fall through to the unlabelled generic card.
   if (toolName === TASK_TOOL) return { kind: 'subagent' }

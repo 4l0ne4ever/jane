@@ -29,6 +29,7 @@
     "vector-db:default",
     "rag:default",
     "websearch:default",
+    "torsearch:default",
     "agent-tools:default",
     "hardware:default",
     "deep-link:default",

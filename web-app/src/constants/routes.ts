@@ -21,6 +21,7 @@ export const route = {
     mcp_servers: '/settings/mcp-servers',
     https_proxy: '/settings/https-proxy',
     web_search: '/settings/web-search',
+    tor_search: '/settings/tor-search',
     cowork: '/settings/cowork',
     hardware: '/settings/hardware',
     assistant: '/settings/assistant',

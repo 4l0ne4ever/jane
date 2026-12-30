@@ -121,8 +121,19 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 }
 
 /// Whether a refused navigation should open in the system browser.
+/// Never hand off `.onion` hosts to the OS clearnet browser: doing so would
+/// leak the onion domain to the system DNS resolver.
 pub(crate) fn opens_externally(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    if let Some(host) = url.host_str() {
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        if lower == "onion" || lower.ends_with(".onion") {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether a navigation the webview labelled `label` was refused should open
@@ -414,6 +425,10 @@ mod tests {
     fn only_web_urls_are_handed_to_the_browser() {
         assert!(opens_externally(&u("https://jan.ai/docs")));
         assert!(opens_externally(&u("http://example.com/")));
+        assert!(!opens_externally(&u(
+            "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/"
+        )));
+        assert!(!opens_externally(&u("https://sub.example.onion./path")));
         assert!(!opens_externally(&u("file:///etc/passwd")));
         assert!(!opens_externally(&u("asset://localhost/x")));
         assert!(!opens_externally(&u("jan://open")));

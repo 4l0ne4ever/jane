@@ -353,4 +353,20 @@ describe('CoworkPreviewPanel', () => {
     view('gone.html')
     await waitFor(() => expect(screen.getByText('404')).toBeInTheDocument())
   })
+
+  it('in a session that used Tor, runs nothing until asked and never gets the network', async () => {
+    respondWith('<h1>hi</h1><script src="https://attacker.example/x.js"></script>')
+    const { container } = render(
+      <CoworkPreviewPanel roots={[ROOT]} path="page.html" torSensitive onClose={vi.fn()} />
+    )
+    const show = await screen.findByRole('button', { name: 'common:torPreviewShow' })
+    expect(container.querySelector('iframe')).toBeNull()
+    await userEvent.setup().click(show)
+    const doc = container.querySelector('iframe')?.getAttribute('srcdoc') ?? ''
+    expect(doc).toContain("connect-src 'none'")
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common:artifactMoreActions' }))
+    expect(
+      await screen.findByRole('menuitemcheckbox', { name: 'common:preview.allowNetwork' })
+    ).toHaveAttribute('aria-disabled', 'true')
+  })
 })

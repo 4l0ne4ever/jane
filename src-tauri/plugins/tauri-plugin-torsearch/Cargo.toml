@@ -1,0 +1,46 @@
+[package]
+name = "tauri-plugin-torsearch"
+version = "0.9.8"
+authors = ["Jane Contributors"]
+description = "Tauri plugin providing native, uncensored Tor/.onion tor_search and tor_fetch tools with fail-closed SOCKS5h isolation and prompt-injection defenses"
+license = "Apache-2.0"
+repository = "https://github.com/4l0ne4ever/jane"
+edition = "2021"
+rust-version = "1.77.2"
+exclude = ["/examples", "/dist-js", "/guest-js", "/node_modules"]
+links = "tauri-plugin-torsearch"
+
+[features]
+default = ["tauri"]
+# The Tauri command/plugin surface. Disabled by the headless `jan` CLI, which
+# consumes the core modules directly and must not link any GUI crate.
+tauri = ["dep:tauri", "dep:tauri-plugin"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+flate2 = "1.0"
+form_urlencoded = "1.2"
+futures-util = "0.3"
+hex = "0.4"
+html2text = "0.11"
+log = "0.4"
+md-5 = "0.10"
+rand = "0.8"
+regex = "1"
+# Keep gzip/deflate/brotli OFF on reqwest so raw wire bytes arrive un-expanded
+# and our streaming reader enforces both raw-wire and decompressed byte caps.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "socks", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tauri = { version = "2.8.5", default-features = false, features = [], optional = true }
+thiserror = "2.0.12"
+tokio = { version = "1", features = ["full"] }
+url = "2.5"
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+tauri-plugin = { version = "2.3.1", features = ["build"], optional = true }

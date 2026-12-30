@@ -514,6 +514,8 @@ fn map_claude_tools(tools: &[String]) -> Option<Vec<String>> {
                 "write" => Some("write"),
                 "websearch" => Some("web_search"),
                 "webfetch" => Some("web_fetch"),
+                "torsearch" => Some("tor_search"),
+                "torfetch" => Some("tor_fetch"),
                 "todowrite" => Some("todo"),
                 "ask" => Some("ask"),
                 _ => None,
@@ -5754,6 +5756,25 @@ pub(crate) mod tests {
     /// children fail fast instead of hanging), a real project root holding the
     /// subagent def, subagents enabled, cap 1.
     #[cfg(feature = "cli")]
+    /// A dispatched child shares its parent's Tor taint flag, the one object,
+    /// so Tor data either side read guards both; nothing on the way to the
+    /// child's args swaps in a fresh flag.
+    #[test]
+    fn a_child_shares_its_parents_tor_taint_flag() {
+        let root = std::env::temp_dir();
+        let flag = Arc::new(tauri_plugin_torsearch::TorSession::default());
+        let mut parent = max_par_args(&root);
+        parent.tor_taint = Some(flag.clone());
+        for memory_access in [true, false] {
+            let child = without_memory(parent.clone(), memory_access);
+            let shared = child.tor_taint.as_ref().expect("child keeps the flag");
+            assert!(Arc::ptr_eq(shared, &flag));
+            shared.taint();
+            assert!(flag.is_tainted(), "child taints the parent");
+            flag.clear();
+        }
+    }
+
     pub(crate) fn max_par_args(root: &std::path::Path) -> crate::core::agent::r#loop::OrchestrationArgs {
         use crate::core::agent::r#loop::OrchestrationArgs;
         use crate::core::mcp::models::McpSettings;
@@ -5800,6 +5821,7 @@ pub(crate) mod tests {
             session_start: None,
             memory_change_budget: None,
             child_scope: None,
+            tor_taint: None,
         }
     }
 

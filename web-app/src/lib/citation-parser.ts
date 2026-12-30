@@ -59,9 +59,36 @@ const fromRagPayload = (obj: Record<string, unknown>): CitationsPayload | null =
   }
 }
 
+/**
+ * The results of a `tor_search`, read back from the numbered list Rust renders
+ * inside the untrusted-data envelope (`render_search_results`). Each field is
+ * one line there, so a title cannot start an entry of its own.
+ */
+const torResults = (content: string): WebCitation[] =>
+  Array.from(
+    content.matchAll(/^\d+\. (.*)\n {3}URL: (https?:\/\/\S+)$/gm),
+    (m) => ({ title: m[1], url: m[2] })
+  )
+
 const fromWebPayload = (obj: unknown): CitationsPayload | null => {
   let arr: unknown[] | null = null
   let query: string | undefined
+
+  if (obj && typeof obj === 'object' && (obj as { tor?: unknown }).tor === true) {
+    const o = obj as { query?: unknown; content?: unknown; results?: unknown }
+    // Conversations saved before the list moved into the envelope have it as
+    // `results`, handled below.
+    if (typeof o.content === 'string' && !Array.isArray(o.results)) {
+      const citations = torResults(o.content)
+      return citations.length
+        ? {
+            kind: 'web',
+            query: typeof o.query === 'string' ? o.query : undefined,
+            citations,
+          }
+        : null
+    }
+  }
 
   if (Array.isArray(obj)) {
     arr = obj

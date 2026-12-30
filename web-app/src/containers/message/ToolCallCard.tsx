@@ -42,7 +42,9 @@ export const ToolCallCard = memo(
         ? undefined
         : origin.kind === 'web-fetch'
           ? t('tools:toolCall.originWeb')
-          : origin.kind === 'rag'
+          : origin.kind === 'tor-fetch'
+            ? 'Tor'
+            : origin.kind === 'rag'
             ? t('tools:toolCall.originDocuments')
             : origin.kind === 'agent'
               ? t('tools:toolCall.originWorkspace')
@@ -160,7 +162,11 @@ export const ToolCallCard = memo(
         </ToolContent>
       </Tool>
     )
-    return isExtensionToolName(toolName) ? withRemoteImages(false, card) : card
+    return isExtensionToolName(toolName) ||
+      toolName === 'tor_search' ||
+      toolName === 'tor_fetch'
+      ? withRemoteImages(false, card)
+      : card
   }
 )
 

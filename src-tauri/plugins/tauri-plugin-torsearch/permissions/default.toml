@@ -1,0 +1,10 @@
+[default]
+description = "Default permissions for the Tor search plugin"
+permissions = [
+    "allow-tor-search",
+    "allow-tor-fetch",
+    "allow-tor-check-connection",
+    "allow-tor-blocklist-status",
+    "allow-tor-blocklist-update",
+    "allow-tor-blocklist-check-entry",
+]

@@ -86,6 +86,7 @@ tauri-app = [
     "dep:zbus",
     "tauri-plugin-vector-db/tauri",
     "tauri-plugin-websearch/tauri",
+    "tauri-plugin-torsearch/tauri",
     "tauri-plugin-agent-tools/tauri",
 ]
 mobile = [
@@ -184,6 +185,7 @@ tauri-plugin-llamacpp = { path = "./plugins/tauri-plugin-llamacpp", optional = t
 tauri-plugin-vector-db = { path = "./plugins/tauri-plugin-vector-db", default-features = false }
 tauri-plugin-rag = { path = "./plugins/tauri-plugin-rag", optional = true }
 tauri-plugin-websearch = { path = "./plugins/tauri-plugin-websearch", default-features = false }
+tauri-plugin-torsearch = { path = "./plugins/tauri-plugin-torsearch", default-features = false }
 tauri-plugin-agent-tools = { path = "./plugins/tauri-plugin-agent-tools", default-features = false }
 # `default-features = false` drops the plugin's default `rustls-tls` (bundled
 # Mozilla roots) so `native-tls` reads the OS trust store instead. Other

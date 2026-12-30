@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { CodeBlock } from '@/components/ai-elements/code-block'
 import { countUnresolvedAssetRefs } from '@/lib/htmlAssets'
 import { buildSrcDoc } from '@/lib/htmlSandbox'
+import { TorPreviewGate } from '@/components/TorPreviewGate'
 import type { BundledLanguage } from 'shiki'
 
 interface HtmlArtifactProps {
@@ -100,7 +101,7 @@ function HtmlArtifactComponent({
       </div>
 
       {activeView === 'preview' ? (
-        <>
+        <TorPreviewGate>
           {unresolvedAssets > 0 && (
             <div
               role="note"
@@ -119,7 +120,7 @@ function HtmlArtifactComponent({
           referrerPolicy="no-referrer"
           srcDoc={srcDoc}
           />
-        </>
+        </TorPreviewGate>
       ) : (
         <CodeBlock code={code} language={language as BundledLanguage} />
       )}

@@ -82,6 +82,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
+ "tauri-plugin-torsearch",
  "tauri-plugin-updater",
  "tauri-plugin-vector-db",
  "tauri-plugin-wdio-webdriver",
@@ -8023,6 +8024,7 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "tauri-plugin-opener",
+ "tauri-plugin-torsearch",
  "tauri-plugin-websearch",
  "thiserror 2.0.18",
  "tokio",
@@ -8357,6 +8359,32 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "tauri-plugin-torsearch"
+version = "0.9.8"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "flate2",
+ "form_urlencoded",
+ "futures-util",
+ "hex",
+ "html2text",
+ "log",
+ "md-5",
+ "rand 0.8.7",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.18",
+ "tokio",
+ "url",
 ]
 
 [[package]]

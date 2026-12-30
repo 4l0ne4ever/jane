@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { useEffect, useState } from 'react'
-import { Check, Download, ExternalLink, Loader, Play, RotateCw } from 'lucide-react'
+import { Check, Download, ExternalLink, Loader, Play, RotateCw, Square } from 'lucide-react'
+import { torCheckConnection } from '@janhq/tauri-plugin-torsearch-api'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { useTranslation } from '@/i18n/react-i18next-compat'
@@ -29,6 +30,11 @@ const TOOL_META: Record<LocalToolId, { name: string; logo: string; manualUrl: st
     name: 'Hugging Face CLI',
     logo: '/images/model-provider/huggingface.svg',
     manualUrl: 'https://huggingface.co/docs/huggingface_hub/guides/cli',
+  },
+  tor: {
+    name: 'Tor Daemon',
+    logo: '/images/model-provider/tor.svg',
+    manualUrl: 'https://www.torproject.org/download/tor/',
   },
 }
 
@@ -79,24 +85,62 @@ function ToolRow({
   const job = useLocalTools((s) => s.installs[id])
   const install = useLocalTools((s) => s.install)
   const start = useLocalTools((s) => s.start)
-  const running = useLocalRuntimes((s) =>
-    id === 'hf' ? null : s.runtimes[id].running
+  const stop = useLocalTools((s) => s.stop)
+  const runtimeRunning = useLocalRuntimes((s) =>
+    id === 'hf' || id === 'tor' ? null : s.runtimes[id].running
   )
+  const [torRunning, setTorRunning] = useState<boolean | null>(null)
   const [starting, setStarting] = useState(false)
+  const [stopping, setStopping] = useState(false)
+
+  useEffect(() => {
+    if (id !== 'tor') return
+    let cancelled = false
+    void torCheckConnection()
+      .then((res) => {
+        if (!cancelled) setTorRunning(res.connected)
+      })
+      .catch(() => {
+        if (!cancelled) setTorRunning(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, status?.installed])
+
+  const running = id === 'tor' ? torRunning : runtimeRunning
 
   const installing = job?.state === 'installing'
   const installed = Boolean(status?.installed)
   const canStart = id !== 'hf' && installed && running === false
+  const canStopTor = id === 'tor' && installed && running === true
 
   const onStart = async () => {
     if (id === 'hf') return
     setStarting(true)
     try {
       await start(id)
+      if (id === 'tor') {
+        const res = await torCheckConnection().catch(() => null)
+        setTorRunning(Boolean(res?.connected))
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     } finally {
       setStarting(false)
+    }
+  }
+
+  const onStopTor = async () => {
+    if (id !== 'tor') return
+    setStopping(true)
+    try {
+      await stop('tor')
+      setTorRunning(false)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setStopping(false)
     }
   }
 
@@ -147,6 +191,11 @@ function ToolRow({
             <Button size="sm" variant="outline" disabled={starting} onClick={() => void onStart()}>
               {starting ? <Loader className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
               {t('jane:tools.start')}
+            </Button>
+          ) : canStopTor ? (
+            <Button size="sm" variant="outline" disabled={stopping} onClick={() => void onStopTor()}>
+              {stopping ? <Loader className="size-3.5 animate-spin" /> : <Square className="size-3.5" />}
+              {t('common:stop')}
             </Button>
           ) : installed ? (
             <span className="flex items-center gap-1 text-xs text-green-700 dark:text-green-400">

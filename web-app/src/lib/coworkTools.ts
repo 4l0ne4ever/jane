@@ -15,6 +15,12 @@ import {
   WEB_SEARCH_DESCRIPTION,
   WEB_SEARCH_INPUT_SCHEMA,
 } from '@/lib/webSearchTool'
+import {
+  TOR_FETCH_DESCRIPTION,
+  TOR_FETCH_INPUT_SCHEMA,
+  TOR_SEARCH_DESCRIPTION,
+  TOR_SEARCH_INPUT_SCHEMA,
+} from '@/lib/torSearchTool'
 
 /** Tools that can mutate something. Withheld, and refused, in plan mode. */
 export const PLAN_DENIED_TOOLS = new Set([
@@ -197,6 +203,7 @@ export type CoworkToolOptions = {
    * this is a Settings-level capability rather than a per-session choice.
    */
   webSearch: boolean
+  torSearch?: boolean
 }
 
 /**
@@ -215,6 +222,7 @@ export function coworkToolSignature(
     sandboxEnforces ? 'jail' : 'nojail',
     opts.allowSubagents ? opts.subagentNames.join(',') : 'nosub',
     opts.webSearch ? 'web' : 'noweb',
+    opts.torSearch ? 'tor' : 'notor',
   ].join('|')
 }
 
@@ -256,6 +264,16 @@ export async function buildCoworkTools(
     tools['web_fetch'] = {
       description: WEB_FETCH_DESCRIPTION,
       inputSchema: jsonSchema(WEB_FETCH_INPUT_SCHEMA as Record<string, unknown>),
+    } as Tool
+  }
+  if (opts.torSearch) {
+    tools['tor_search'] = {
+      description: TOR_SEARCH_DESCRIPTION,
+      inputSchema: jsonSchema(TOR_SEARCH_INPUT_SCHEMA as Record<string, unknown>),
+    } as Tool
+    tools['tor_fetch'] = {
+      description: TOR_FETCH_DESCRIPTION,
+      inputSchema: jsonSchema(TOR_FETCH_INPUT_SCHEMA as Record<string, unknown>),
     } as Tool
   }
 

@@ -274,13 +274,15 @@
       "ollama": "Runs models from the Ollama library",
       "lmstudio": "LM Studio without the desktop app (GGUF + MLX)",
       "splash": "Apple Silicon engine with DFlash2 speculative decoding",
-      "hf": "Downloads models from Hugging Face"
+      "hf": "Downloads models from Hugging Face",
+      "tor": "Local Tor SOCKS5h proxy for .onion search"
     },
     "desc": {
       "ollama": "Runs models on this computer and pulls them from the Ollama library.",
       "lmstudio": "The command-line LM Studio daemon (llmster): no desktop app, runs GGUF and, on Apple Silicon, MLX models.",
       "splash": "Apple Silicon local inference engine (DFlash2 speculative decoding and Metal kernels).",
-      "hf": "The `hf` command: downloads models and signs in to Hugging Face for gated models."
+      "hf": "The `hf` command: downloads models and signs in to Hugging Face for gated models.",
+      "tor": "Official Tor Expert Bundle (SHA-256 verified) providing a local SOCKS5h proxy for Tor / Deep Web search."
     },
     "optional": "Optional",
     "otherTools": "Other tools"

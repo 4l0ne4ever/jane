@@ -108,6 +108,20 @@ const GLOBAL_CONFIG_TEMPLATE: &str = r#"# Jan Agent global provider config.
 #                                     # web-search --api-key`, not here
 # endpoint = "https://searx.example.com"
 #
+# [tor_search]                        # backend for tor_search/tor_fetch
+# enabled = false                     # off by default: the tools are neither
+#                                     # offered to the model nor run until true
+# provider = "auto"                   # engines: "auto" (federated), "torch",
+#                                     # "haystak", "tor66", "ahmia",
+#                                     # "duckduckgo", "searxng", or "custom"
+# socks_proxy = "socks5h://127.0.0.1:9050" # omit to auto-probe 9050 then 9150
+# allow_clearweb = false              # false = .onion only; true = clearweb via Tor
+# taint_guard = true                  # require confirmation for mutating/exec/MCP
+#                                     # tools after tor_search/tor_fetch runs
+# blocklist = true                    # block Ahmia's list of child sexual abuse
+#                                     # sites (downloaded through Tor only)
+# blocklist_custom = []               # your own entries: hosts, URLs or MD5s
+#
 # [experimental]                      # features that may change or go away
 # acp = true                          # allow `jan acp`, the Agent Client
 #                                     # Protocol server editors such as Zed
@@ -250,8 +264,54 @@ struct GlobalConfigToml {
     /// store, under the record the desktop's Web Search settings use.
     #[serde(default, skip_serializing_if = "WebSearchSection::is_empty")]
     web_search: WebSearchSection,
+    /// `[tor_search]` -- Tor / Deep Web search backend and security policy
+    /// (user-controlled only, never exposed to the model).
+    #[serde(default, skip_serializing_if = "TorSearchSection::is_empty")]
+    tor_search: TorSearchSection,
     #[serde(default)]
     providers: HashMap<String, GlobalProviderEntry>,
+}
+
+/// `[tor_search]` in `~/.jan/config.toml`. Each key is `None` when unset.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub(crate) struct TorSearchSection {
+    /// Whether `tor_search`/`tor_fetch` are offered and run at all. Unset is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Engine id (`auto`, `torch`, `haystak`, `tor66`, `ahmia`, `duckduckgo`, `searxng`, `custom`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// Custom SOCKS5h proxy URL (e.g. `socks5h://127.0.0.1:9050`). Unset = auto-probe 9050/9150.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socks_proxy: Option<String>,
+    /// Instance URL for `searxng` or `custom` engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// Allow clearweb HTTP(S) URLs over Tor (`false` = `.onion` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_clearweb: Option<bool>,
+    /// Escalate mutating/exec/MCP tools to explicit approval after Tor tools run. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taint_guard: Option<bool>,
+    /// Block Ahmia's abuse list plus `blocklist_custom`. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocklist: Option<bool>,
+    /// The user's own blocklist entries (hosts, URLs or MD5 hashes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocklist_custom: Option<Vec<String>>,
+}
+
+impl TorSearchSection {
+    fn is_empty(&self) -> bool {
+        self.enabled.is_none()
+            && self.provider.is_none()
+            && self.socks_proxy.is_none()
+            && self.endpoint.is_none()
+            && self.allow_clearweb.is_none()
+            && self.taint_guard.is_none()
+            && self.blocklist.is_none()
+            && self.blocklist_custom.is_none()
+    }
 }
 
 /// `[web_search]` in `~/.jan/config.toml`. Each key is `None` when unset.
@@ -586,6 +646,102 @@ pub(crate) fn prune_threads_enabled() -> bool {
 /// stop a session from starting.
 pub(crate) fn web_search_setting() -> WebSearchSection {
     load_raw().map(|config| config.web_search).unwrap_or_default()
+}
+
+/// `[tor_search]` in `~/.jan/config.toml`.
+pub(crate) fn tor_search_setting() -> TorSearchSection {
+    load_raw().map(|config| config.tor_search).unwrap_or_default()
+}
+
+/// Resolved Tor search configuration for CLI runs.
+#[cfg(feature = "cli")]
+pub(crate) fn resolve_tor_search() -> tauri_plugin_torsearch::adapters::TorSearchConfig {
+    let section = tor_search_setting();
+    tauri_plugin_torsearch::adapters::TorSearchConfig {
+        enabled: section.enabled.unwrap_or(false),
+        engine: section.provider,
+        socks_proxy: section.socks_proxy,
+        allow_clearweb: section.allow_clearweb.unwrap_or(false),
+        endpoint: section.endpoint,
+        taint_guard: section.taint_guard.unwrap_or(true),
+        blocklist: tauri_plugin_torsearch::blocklist::BlocklistConfig {
+            enabled: section.blocklist.unwrap_or(true),
+            custom: section.blocklist_custom.unwrap_or_default(),
+            list_path: None,
+        },
+    }
+}
+
+/// Whether Tor Taint Guard is enabled (defaults to `true`).
+#[cfg(feature = "cli")]
+pub(crate) fn tor_taint_guard_enabled() -> bool {
+    tor_search_setting().taint_guard.unwrap_or(true)
+}
+
+/// Persist `[tor_search]` into `~/.jan/config.toml` format-preserving.
+#[cfg(feature = "cli")]
+pub(crate) fn set_tor_search(section: &TorSearchSection) -> Result<PathBuf, String> {
+    let path = ensure_global_config()?;
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let mut doc = raw
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| parse_error(&path, &e, e.message()))?;
+
+    let table = doc["tor_search"].or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+    if let Some(table) = table.as_table_like_mut() {
+        for (key, value) in [
+            ("provider", &section.provider),
+            ("socks_proxy", &section.socks_proxy),
+            ("endpoint", &section.endpoint),
+        ] {
+            match value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                Some(v) => {
+                    table.insert(key, toml_edit::value(v));
+                }
+                None => {
+                    table.remove(key);
+                }
+            }
+        }
+        for (key, value) in [
+            ("enabled", section.enabled),
+            ("allow_clearweb", section.allow_clearweb),
+            ("taint_guard", section.taint_guard),
+            ("blocklist", section.blocklist),
+        ] {
+            match value {
+                Some(v) => {
+                    table.insert(key, toml_edit::value(v));
+                }
+                None => {
+                    table.remove(key);
+                }
+            }
+        }
+    }
+    if let Some(table) = doc["tor_search"].as_table_like_mut() {
+        match section.blocklist_custom.as_ref().filter(|v| !v.is_empty()) {
+            Some(entries) => {
+                let mut array = toml_edit::Array::new();
+                for e in entries {
+                    array.push(e.as_str());
+                }
+                table.insert("blocklist_custom", toml_edit::value(array));
+            }
+            None => {
+                table.remove("blocklist_custom");
+            }
+        }
+    }
+    if doc["tor_search"].as_table_like().is_some_and(|t| t.is_empty()) {
+        doc.remove("tor_search");
+    }
+
+    std::fs::write(&path, doc.to_string())
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    restrict_permissions(&path);
+    Ok(path)
 }
 
 /// The web tools' backend for a CLI run: `[web_search]` plus the provider's API
@@ -1172,6 +1328,61 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(global_config_path().unwrap(), before);
         assert!(!scratch.unwrap().exists());
+    }
+
+    #[test]
+    fn tor_search_is_off_until_enabled_and_round_trips() {
+        with_temp_home(|home| {
+            // No file, and a file without the key: off, guard on.
+            assert!(!resolve_tor_search().enabled);
+            assert!(tor_taint_guard_enabled());
+            set_tor_search(&TorSearchSection {
+                provider: Some("ahmia".into()),
+                ..Default::default()
+            })
+            .unwrap();
+            let cfg = resolve_tor_search();
+            assert!(!cfg.enabled, "setting other keys must not switch it on");
+            assert_eq!(cfg.engine.as_deref(), Some("ahmia"));
+
+            set_tor_search(&TorSearchSection {
+                enabled: Some(true),
+                provider: Some("ahmia".into()),
+                taint_guard: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+            let raw = std::fs::read_to_string(home.join(".jan/config.toml")).unwrap();
+            let table = |raw: &str| raw.lines().any(|l| l.trim() == "[tor_search]");
+            assert!(table(&raw) && raw.lines().any(|l| l.trim() == "enabled = true"), "{raw}");
+            let cfg = resolve_tor_search();
+            assert!(cfg.enabled);
+            assert!(!cfg.taint_guard);
+            assert!(!tor_taint_guard_enabled());
+
+            // The blocklist is on unless turned off, and keeps the user's entries.
+            assert!(resolve_tor_search().blocklist.enabled);
+            set_tor_search(&TorSearchSection {
+                enabled: Some(true),
+                blocklist: Some(false),
+                blocklist_custom: Some(vec!["example.com".into(), "0123456789abcdef0123456789abcdef".into()]),
+                ..Default::default()
+            })
+            .unwrap();
+            let cfg = resolve_tor_search();
+            assert!(!cfg.blocklist.enabled);
+            assert_eq!(cfg.blocklist.custom.len(), 2);
+            assert_eq!(tor_search_setting().blocklist_custom.unwrap()[0], "example.com");
+
+            // Reset clears the table: back to off, guard on.
+            set_tor_search(&TorSearchSection::default()).unwrap();
+            let raw = std::fs::read_to_string(home.join(".jan/config.toml")).unwrap();
+            assert!(!table(&raw), "{raw}");
+            assert!(!resolve_tor_search().enabled);
+            assert!(tor_taint_guard_enabled());
+            assert!(resolve_tor_search().blocklist.enabled);
+            assert!(resolve_tor_search().blocklist.custom.is_empty());
+        });
     }
 
     #[test]

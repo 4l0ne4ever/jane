@@ -16,6 +16,7 @@
   "claude_code": "Claude Code",
   "https_proxy": "HTTPS Proxy",
   "web_search": "Web Search",
+  "tor_search": "Tor / Deep Web",
   "shell": "Shell",
   "browse": "Browse",
   "moreControls": "More controls",
@@ -965,5 +966,8 @@
       "title": "Jane task cancelled",
       "body": "{{name}} was cancelled."
     }
-  }
+  },
+  "torLinkCopied": "This link came from a conversation that used Tor. It was copied instead of opened: paste it into Tor Browser to keep your IP hidden.",
+  "torPreviewBlocked": "This page was made in a conversation that used Tor. Running it could reach the normal network and show your real IP, so it is not opened automatically.",
+  "torPreviewShow": "Open the preview anyway"
 }

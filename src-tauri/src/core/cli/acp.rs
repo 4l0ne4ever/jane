@@ -1005,7 +1005,7 @@ fn tool_kind(name: &str, args: &Value) -> ToolKind {
         "grep" | "find" => ToolKind::Search,
         // `bash` is the shell's pre-rename name, still in replayed history.
         "bash" | tauri_plugin_agent_tools::tools::SHELL_TOOL => ToolKind::Execute,
-        "web_fetch" | "web_search" => ToolKind::Fetch,
+        "web_fetch" | "web_search" | "tor_fetch" | "tor_search" => ToolKind::Fetch,
         "dispatch_subagent" | "todo" => ToolKind::Think,
         _ => ToolKind::Other,
     }

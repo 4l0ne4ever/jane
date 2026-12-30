@@ -11,6 +11,7 @@ import { summarizeAsk } from '@/lib/coworkAsk'
 import { ASK_TOOL_NAME } from '@/lib/coworkTools'
 import { extensionAuthorOf } from '@/lib/extensions/authorship'
 import { withRemoteImages } from '@/lib/extensions/remoteImages'
+import { withTorSensitive } from '@/lib/torPrivacy'
 import { isExtensionToolName } from '@/lib/extensions/tools'
 import {
   CHAT_STATUS,
@@ -87,6 +88,13 @@ export type MessageItemProps = {
   highlightedPrefix?: string | null
   /** The thread the message belongs to; extension message actions need it. */
   threadId?: string
+  /**
+   * The conversation used the Tor tools: no remote image loads and no link
+   * opens in the system browser (links are copied for Tor Browser), so a Tor
+   * page cannot make this computer contact an address of its choosing with
+   * the user's real IP.
+   */
+  torSensitive?: boolean
 }
 
 // Footer icon buttons: 28px boxes (a roomier hover highlight at the same pitch
@@ -119,6 +127,7 @@ export const MessageItem = memo(
     onSwitchVersion,
     highlightedPrefix,
     threadId,
+    torSensitive = false,
   }: MessageItemProps) => {
     const { t } = useTranslation()
     // Footer controls fade in on hover or keyboard focus. Keyboard only
@@ -467,7 +476,7 @@ export const MessageItem = memo(
                 messageId={message.id}
                 citableUrls={citableUrls}
                 isAnimating={isAnimating}
-                noRemoteImages={extensionAuthored}
+                noRemoteImages={extensionAuthored || torSensitive}
               />
             </>
           )}
@@ -688,8 +697,8 @@ export const MessageItem = memo(
 
     // Off for a message an extension authored: every widget below that would
     // fetch an image by URL (citation favicons, the web tool bar) reads it.
-    return withRemoteImages(
-      !extensionAuthored,
+    return withTorSensitive(torSensitive, withRemoteImages(
+      !extensionAuthored && !torSensitive,
       <div
         data-testid="message-item"
         data-message-role={message.role}
@@ -985,7 +994,7 @@ export const MessageItem = memo(
           </div>
         )}
       </div>
-    )
+    ))
   },
   (prevProps, nextProps) => {
     // Always re-render if the last message is in-flight (streaming or submitted)
@@ -1004,6 +1013,7 @@ export const MessageItem = memo(
       prevProps.status === nextProps.status &&
       prevProps.hideActions === nextProps.hideActions &&
       prevProps.threadId === nextProps.threadId &&
+      prevProps.torSensitive === nextProps.torSensitive &&
       prevProps.versionInfo?.index === nextProps.versionInfo?.index &&
       prevProps.versionInfo?.count === nextProps.versionInfo?.count
     )

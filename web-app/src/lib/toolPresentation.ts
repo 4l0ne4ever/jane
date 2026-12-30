@@ -100,14 +100,14 @@ export function describeNativeToolCall(
   const asCount = (value: unknown) =>
     typeof value === 'number' ? value : undefined
 
-  if (origin.kind === 'web-search') {
+  if (origin.kind === 'web-search' || origin.kind === 'tor-search') {
     return {
       variant: 'search',
       query: asString(args.query),
       count: asCount(args.count),
     }
   }
-  if (origin.kind === 'web-fetch') {
+  if (origin.kind === 'web-fetch' || origin.kind === 'tor-fetch') {
     return { variant: 'address', url: asString(args.url) }
   }
   if (origin.kind === 'subagent') {

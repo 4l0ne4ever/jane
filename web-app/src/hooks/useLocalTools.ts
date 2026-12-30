@@ -1,13 +1,14 @@
 import { create } from 'zustand'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { torCheckConnection } from '@janhq/tauri-plugin-torsearch-api'
 import { runtimeHost, setRuntimeBaseUrl, useLocalRuntimes } from '@/hooks/useLocalRuntimes'
 import { useModelProvider } from '@/hooks/useModelProvider'
 import { baseUrlWithPort, localRuntimePort } from '@/lib/localRuntimes'
 
 /** Tools Jane can detect and install; mirrors `core::local_tools::LocalTool`. */
-export type LocalToolId = 'ollama' | 'lmstudio' | 'splash' | 'hf'
-export const LOCAL_TOOL_IDS: LocalToolId[] = ['ollama', 'lmstudio', 'splash', 'hf']
+export type LocalToolId = 'ollama' | 'lmstudio' | 'splash' | 'hf' | 'tor'
+export const LOCAL_TOOL_IDS: LocalToolId[] = ['ollama', 'lmstudio', 'splash', 'hf', 'tor']
 
 export interface LocalToolStatus {
   id: LocalToolId
@@ -171,7 +172,8 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
         installs: { ...s.installs, [id]: { ...s.installs[id]!, state: 'done', percent: 100 } },
       }))
       // Splash serves nothing until a model is picked, so there is no server to wait for.
-      if (id !== 'hf' && id !== 'splash') await waitForRuntime(id)
+      // Tor is started on demand or from Settings -> Tor / Deep Web.
+      if (id !== 'hf' && id !== 'splash' && id !== 'tor') await waitForRuntime(id)
     } catch (error) {
       console.error(`[local-tools] install ${id}: failed`, error)
       set((s) => ({
@@ -195,6 +197,15 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
       // it where Jane's provider looks for it.
       const port = id === 'lmstudio' ? localRuntimePort(runtimeHost('lmstudio')) : null
       await invoke('start_local_tool', { tool: id, port })
+      if (id === 'tor') {
+        const until = Date.now() + 20_000
+        while (Date.now() < until) {
+          const st = await torCheckConnection().catch(() => null)
+          if (st?.connected) return
+          await new Promise((r) => setTimeout(r, 1000))
+        }
+        return
+      }
       await waitForRuntime(id, 20_000)
     } finally {
       startingTools.delete(id)
@@ -206,6 +217,9 @@ export const useLocalTools = create<LocalToolsState>()((set, get) => ({
     startingTools.add(id)
     try {
       await invoke('stop_local_tool', { tool: id })
+      if (id === 'tor') {
+        return
+      }
       // The processes are gone; confirm the API went quiet too (it may be a
       // different server on the same address, which Jane did not stop).
       const until = Date.now() + 10_000

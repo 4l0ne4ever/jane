@@ -1469,6 +1469,120 @@ pub fn cli_web_search_status() -> serde_json::Value {
     })
 }
 
+/// Configure `[tor_search]` in `~/.jan/config.toml`.
+pub fn cli_tor_search_set(
+    enabled: Option<bool>,
+    provider: Option<String>,
+    socks_proxy: Option<String>,
+    endpoint: Option<String>,
+    allow_clearweb: Option<bool>,
+    taint_guard: Option<bool>,
+    blocklist: Option<bool>,
+    blocklist_add: Vec<String>,
+    blocklist_remove: Vec<String>,
+) -> Result<PathBuf, String> {
+    use crate::core::agent::global_config::{set_tor_search, tor_search_setting};
+    use tauri_plugin_torsearch::adapters::{provider_meta, PROVIDERS};
+
+    let mut section = tor_search_setting();
+    if let Some(v) = enabled {
+        section.enabled = Some(v);
+    }
+    if let Some(p) = provider {
+        let trimmed = p.trim();
+        let meta = provider_meta(Some(trimmed)).ok_or_else(|| {
+            let ids: Vec<&str> = PROVIDERS.iter().map(|m| m.id).collect();
+            format!("unknown Tor search engine '{trimmed}' (one of: {})", ids.join(", "))
+        })?;
+        section.provider = Some(meta.id.to_string());
+    }
+    if let Some(proxy) = socks_proxy {
+        let trimmed = proxy.trim();
+        if trimmed.is_empty() {
+            section.socks_proxy = None;
+        } else {
+            let (normalized, _, _) =
+                tauri_plugin_torsearch::transport::normalize_socks5h_proxy(trimmed)?;
+            section.socks_proxy = Some(normalized);
+        }
+    }
+    if let Some(ep) = endpoint {
+        let trimmed = ep.trim().trim_end_matches('/');
+        section.endpoint = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    if let Some(v) = allow_clearweb {
+        section.allow_clearweb = Some(v);
+    }
+    if let Some(v) = taint_guard {
+        section.taint_guard = Some(v);
+    }
+    if let Some(v) = blocklist {
+        section.blocklist = Some(v);
+    }
+    if !blocklist_add.is_empty() || !blocklist_remove.is_empty() {
+        use tauri_plugin_torsearch::blocklist::parse_custom_entry;
+        let mut entries = section.blocklist_custom.take().unwrap_or_default();
+        for entry in blocklist_add {
+            let hash = parse_custom_entry(&entry)?;
+            let trimmed = entry.trim().to_string();
+            // One entry per blocked name: `www.x.onion` after `x.onion` adds nothing.
+            if !entries.iter().any(|e| parse_custom_entry(e).ok() == Some(hash)) {
+                entries.push(trimmed);
+            }
+        }
+        for entry in blocklist_remove {
+            let hash = parse_custom_entry(&entry)?;
+            entries.retain(|e| parse_custom_entry(e).ok() != Some(hash));
+        }
+        section.blocklist_custom = (!entries.is_empty()).then_some(entries);
+    }
+    set_tor_search(&section)
+}
+
+/// Download Ahmia's abuse list again, through Tor only.
+pub fn cli_tor_blocklist_update() -> Result<serde_json::Value, String> {
+    let section = crate::core::agent::global_config::tor_search_setting();
+    let path = tauri_plugin_torsearch::blocklist::default_list_path()
+        .ok_or("No home directory to keep the abuse blocklist in.")?;
+    let update = async {
+        let (socks, _, _) =
+            tauri_plugin_torsearch::transport::resolve_socks5h_proxy(section.socks_proxy.as_deref()).await?;
+        tauri_plugin_torsearch::blocklist::update_list(&socks, &path).await
+    };
+    // `jan` runs its subcommands inside its own multi-threaded runtime.
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(update)),
+        Err(_) => tokio::runtime::Runtime::new()
+            .map_err(|e| e.to_string())?
+            .block_on(update),
+    }?;
+    serde_json::to_value(tauri_plugin_torsearch::blocklist::status(&path)).map_err(|e| e.to_string())
+}
+
+/// Reset `[tor_search]` to defaults (off, `auto`, auto-probe 9050/9150, onion-only, taint guard ON, blocklist ON).
+pub fn cli_tor_search_reset() -> Result<PathBuf, String> {
+    crate::core::agent::global_config::set_tor_search(&Default::default())
+}
+
+/// Current Tor search settings as JSON.
+pub fn cli_tor_search_status() -> serde_json::Value {
+    let section = crate::core::agent::global_config::tor_search_setting();
+    let meta = tauri_plugin_torsearch::adapters::provider_meta(section.provider.as_deref());
+    serde_json::json!({
+        "enabled": section.enabled.unwrap_or(false),
+        "provider": meta.map(|m| m.id).or(section.provider.as_deref()).unwrap_or("auto"),
+        "label": meta.map(|m| m.label),
+        "socks_proxy": section.socks_proxy,
+        "endpoint": section.endpoint,
+        "allow_clearweb": section.allow_clearweb.unwrap_or(false),
+        "taint_guard": section.taint_guard.unwrap_or(true),
+        "blocklist": section.blocklist.unwrap_or(true),
+        "blocklist_custom": section.blocklist_custom.clone().unwrap_or_default(),
+        "blocklist_list": tauri_plugin_torsearch::blocklist::default_list_path()
+            .map(|p| tauri_plugin_torsearch::blocklist::status(&p)),
+    })
+}
+
 /// `jan cli worktrees list`: `project`'s subagent checkouts, each with its
 /// branch, size and state, then the build cache and trash; JSON with `json`.
 /// This process owns no checkout, so one a live session holds reads as in use.
@@ -1679,6 +1793,11 @@ fn build_cli_orchestration_args(
         memory_change_budget: None,
         // A top-level run works in its own checkout as given.
         child_scope: None,
+        // Kept on `args` with the session, like `shell_cwd`: once a turn has
+        // read Tor data, later turns stay behind Tor Taint Guard even after a
+        // compaction drops the call from the history. The TUI clears it at a
+        // conversation boundary (`reset_session`).
+        tor_taint: Some(Default::default()),
     }
 }
 
@@ -3728,6 +3847,20 @@ fn permission_detail(
     path: Option<String>,
     justification: Option<String>,
 ) -> String {
+    // Written by the model and printed to a terminal: an escape sequence or a
+    // direction override in it could redraw the line the user answers.
+    let plain = |text: String| -> String {
+        text.chars()
+            .flat_map(|c| {
+                let hidden = (c.is_control() && c != '\n')
+                    || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}');
+                let escaped = hidden.then(|| c.escape_unicode());
+                escaped.into_iter().flatten().chain((!hidden).then_some(c))
+            })
+            .collect()
+    };
+    let (command, path) = (command.map(plain), path.map(plain));
+    let justification = justification.map(plain);
     // A command's path is the directory it runs in (a `cd` moved the shell).
     let target = match (command, path) {
         (Some(c), Some(dir)) => format!(" ({c}) in {dir}"),
@@ -3787,6 +3920,9 @@ mod tests {
             " (cargo build) because: fetch crates"
         );
         assert_eq!(permission_detail(None, None, None), "");
+        // Nothing the model wrote can redraw or reorder the line being asked.
+        let shown = permission_detail(s("rm x\u{1b}[2K\u{202e}\necho"), None, s("ok\u{9b}1A"));
+        assert_eq!(shown, " (rm x\\u{1b}[2K\\u{202e}\necho) because: ok\\u{9b}1A");
         assert_eq!(
             permission_detail(s("rm -rf build"), s("/repo/pkg"), None),
             " (rm -rf build) in /repo/pkg"

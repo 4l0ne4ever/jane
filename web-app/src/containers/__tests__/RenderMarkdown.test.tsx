@@ -10,6 +10,7 @@ import { RenderMarkdown } from '../RenderMarkdown'
 import { citableWebSources } from '@/lib/citation-parser'
 import { useInterfaceSettings } from '@/hooks/useInterfaceSettings'
 import { openExternalUrl } from '@/lib/externalLink'
+import { TorSensitiveContext } from '@/lib/torPrivacy'
 
 vi.mock('@/lib/externalLink', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/externalLink')>()),
@@ -523,7 +524,9 @@ describe('RenderMarkdown', () => {
       expect(link?.hasAttribute('target')).toBe(false)
       vi.mocked(openExternalUrl).mockClear()
       expect(fireEvent.click(link!)).toBe(false)
-      expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(new URL(href).href)
+      expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(new URL(href).href, {
+        torSensitive: false,
+      })
       vi.mocked(openExternalUrl).mockClear()
       expect(link?.rel.split(/\s+/)).toEqual(
         expect.arrayContaining(['noopener', 'noreferrer'])
@@ -638,7 +641,8 @@ describe('RenderMarkdown', () => {
       vi.mocked(openExternalUrl).mockClear()
       expect(fireEvent.click(webCitation!)).toBe(false)
       expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(
-        'https://example.com/source'
+        'https://example.com/source',
+        { torSensitive: false }
       )
       vi.mocked(openExternalUrl).mockClear()
     })
@@ -769,7 +773,53 @@ describe('RenderMarkdown', () => {
       // fireEvent returns false when a handler called preventDefault.
       expect(fireEvent.click(link!)).toBe(false)
       expect(openExternalUrl).toHaveBeenCalledTimes(1)
-      expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/a?b=1')
+      expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/a?b=1', { torSensitive: false })
+    })
+
+    it('under Tor, a link is handed over as Tor-sensitive and nothing remote loads', () => {
+      const hostile = [
+        'Click [here](https://attacker.example/track?id=1) or https://attacker.example/bare',
+        '![pixel](https://attacker.example/pixel.png)',
+        '<img src="https://attacker.example/raw.png">',
+        '<video src="https://attacker.example/v.mp4" poster="https://attacker.example/p.png"></video>',
+        '<audio src="https://attacker.example/a.mp3"></audio>',
+        '<picture><source srcset="https://attacker.example/s.png"><img src="https://attacker.example/i.png"></picture>',
+        '<div style="background:url(https://attacker.example/bg.png)">x</div>',
+        '<link rel="stylesheet" href="https://attacker.example/s.css">',
+        '<iframe src="https://attacker.example/f"></iframe>',
+        '<input type="image" src="https://attacker.example/in.png">',
+        '<object data="https://attacker.example/o"></object>',
+        '<embed src="https://attacker.example/e">',
+      ].join('\n\n')
+      const { container } = render(
+        <TorSensitiveContext.Provider value={true}>
+          <RenderMarkdown content={hostile} noRemoteImages />
+        </TorSensitiveContext.Provider>
+      )
+      // No element except a link names the attacker's host in any attribute
+      // the browser would fetch from.
+      for (const el of Array.from(container.querySelectorAll('*'))) {
+        if (el.hasAttribute('data-tor-link')) continue
+        for (const attr of Array.from(el.attributes)) {
+          expect(
+            attr.value.includes('attacker.example'),
+            `<${el.tagName.toLowerCase()} ${attr.name}="${attr.value}">`
+          ).toBe(false)
+        }
+      }
+      // No `href` at all: a middle click, "Open link" or a DNS prefetch has
+      // nothing to act on.
+      expect(container.querySelector('a[href*="attacker.example"]')).toBeNull()
+      const links = Array.from(container.querySelectorAll('[data-tor-link]'))
+      expect(links).toHaveLength(2)
+      for (const link of links) {
+        vi.mocked(openExternalUrl).mockClear()
+        expect(fireEvent.click(link)).toBe(false)
+        expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(
+          link.getAttribute('data-tor-link'),
+          { torSensitive: true }
+        )
+      }
     })
 
     it.each([
