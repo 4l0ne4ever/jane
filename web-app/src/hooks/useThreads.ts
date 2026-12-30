@@ -11,6 +11,7 @@ import { ServiceKeys } from '@janhq/core'
 import { useChatSessions } from '@/stores/chat-session-store'
 import { useAppState } from '@/hooks/useAppState'
 import { cleanupThreadWorkspace } from '@/lib/agentTools'
+import { forgetLongChat } from '@/lib/longChatCompaction'
 import { isCoworkThread } from '@/lib/threadMode'
 import { forgetMessageWrites } from '@/hooks/useMessages'
 import {
@@ -111,12 +112,13 @@ const cleanupThreadCache = async (threadId: string) => {
 }
 
 // Everything belonging to a thread that lives outside the thread store: its
-// vector DB collection, its saved prompt cache, and its ephemeral agent
-// sandbox. Fire-and-forget, since every caller runs inside a `set` reducer;
+// vector DB collection, its saved prompt cache, the summary its compaction
+// kept, and its ephemeral agent sandbox. Fire-and-forget, since every caller runs inside a `set` reducer;
 // each logs its own failures.
 const cleanupThreadArtifacts = (threadId: string) => {
   cleanupVectorDB(threadId)
   cleanupThreadCache(threadId)
+  forgetLongChat(threadId)
   cleanupThreadWorkspace(threadId)
 }
 

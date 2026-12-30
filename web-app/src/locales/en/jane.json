@@ -404,6 +404,9 @@
     "compactingHint": "It is past {{tokens}}K tokens: Jane summarizes its oldest turns so the model answers quickly again.",
     "compacted": "Conversation compacted: older turns are now a summary.",
     "engineFull": "Splash can only hold {{holds}} tokens for this request now, not {{request}}: the disk is nearly full, so its SSD cache is small. Press Regenerate: Jane compacts the chat to fit. Freeing disk space gives Splash room again.",
+    "engineFullMemory": "Splash can only hold {{holds}} tokens for this request in memory now, not {{request}}. Press Regenerate: Jane compacts the chat to fit. Closing other apps gives Splash room again.",
+    "engineFullWindow": "This chat is {{request}} tokens and the model takes {{holds}}. Press Regenerate: Jane compacts the chat to fit.",
+    "failedCut": "Could not summarize the conversation: its oldest turns were cut short so the model could take it.",
     "engineFullRetrying": "Splash could not hold the whole chat: Jane cut it to fit and goes on from where the tools left off.",
     "failed": "Could not compact the conversation; it was sent in full."
   }

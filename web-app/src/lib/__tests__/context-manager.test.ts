@@ -314,6 +314,40 @@ describe('compactMessages', () => {
   })
 })
 
+describe('compactMessages with a summary', () => {
+  const answering = (text: string) =>
+    ({
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'm',
+      supportedUrls: {},
+      doGenerate: async () => ({
+        content: [{ type: 'text', text }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: { inputTokens: {}, outputTokens: {} },
+        warnings: [],
+      }),
+    }) as any
+  const config = { maxContextTokens: 1000, maxOutputTokens: 100, autoCompact: true }
+  const chat = Array.from({ length: 10 }, (_, i) =>
+    makeMessage(String(i), i % 2 ? 'assistant' : 'user', 'A'.repeat(700))
+  )
+
+  it('keeps the summary, making room for it among the kept messages', async () => {
+    const result = await compactMessages(chat, config, answering('THE SUMMARY'))
+    expect(result.compactedSummary).toBe('THE SUMMARY')
+    expect(JSON.stringify(result.messages[0])).toContain('THE SUMMARY')
+    expect(result.messages[result.messages.length - 1].id).toBe('9')
+    expect(estimateConversationTokens(result.messages)).toBeLessThanOrEqual(900)
+  })
+
+  it('trims without a summary when the model wrote nothing', async () => {
+    const result = await compactMessages(chat, config, answering('  '))
+    expect(result.compactedSummary).toBeUndefined()
+    expect(JSON.stringify(result.messages)).not.toContain('Previous conversation summary')
+  })
+})
+
 describe('deriveToolOutputCap', () => {
   it('scales the budget with the model context window', () => {
     const small = deriveToolOutputCap(8_192)

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { UIMessage } from '@ai-sdk/react'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { generateText } from 'ai'
 import {
   applyStoredSummary,
   cleanSummary,
@@ -22,6 +24,10 @@ import {
   resetCapacityRetries,
   planLongChatCut,
   summaryMessages,
+  forgetLongChat,
+  loadLongChatSummary,
+  saveLongChatSummary,
+  trimmedOutputsOf,
 } from '../longChatCompaction'
 
 const msg = (id: string, role: 'user' | 'assistant', chars = 10): UIMessage =>
@@ -131,10 +137,27 @@ describe('condenseForSummary', () => {
 
 
 describe('summaryProviderOptions', () => {
-  it('turns reasoning off for Splash and leaves other engines as they are', () => {
-    expect(summaryProviderOptions('splash', undefined)).toEqual({ splash: { reasoning_effort: 'none' } })
-    const google = { google: { thinkingConfig: { thinkingBudget: 0 } } }
-    expect(summaryProviderOptions('google', google)).toBe(google)
+  it('turns reasoning off for Splash in the request itself', async () => {
+    let body: Record<string, unknown> = {}
+    const model = createOpenAICompatible({
+      name: 'splash',
+      baseURL: 'http://splash.test/v1',
+      fetch: async (_url, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response(
+          JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'S' }, finish_reason: 'stop' }] }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      },
+    }).languageModel('m')
+    await generateText({ model, prompt: 'x', providerOptions: summaryProviderOptions('splash', undefined) })
+    expect(body.reasoning_effort).toBe('none')
+  })
+
+  it('leaves other engines as they are', () => {
+    const base = { openai: { reasoningEffort: 'high' } }
+    expect(summaryProviderOptions('openai', base)).toBe(base)
+    expect(summaryProviderOptions('ollama', undefined)).toBeUndefined()
   })
 })
 
@@ -143,8 +166,51 @@ describe("an engine's capacity", () => {
     'prompt does not fit in the SSD cache: 224848 tokens > 31423 tokens it holds for this request now; shorten the conversation, or restart the server with a larger --max-cache-disk'
 
   it("reads Splash's SSD cache refusal", () => {
-    expect(parseEngineCapacity(refusal)).toEqual({ request: 224848, holds: 31423 })
+    expect(parseEngineCapacity(refusal)).toEqual({
+      request: 224848,
+      holds: 31423,
+      where: 'disk',
+      refused: true,
+    })
     expect(parseEngineCapacity('request (9 tokens) exceeds the available context size')).toBeNull()
+  })
+
+  it('reads the refusals for memory and for the window, and an answer that outgrew its room', () => {
+    expect(
+      parseEngineCapacity("prompt does not fit in this server's memory: 90000 tokens > 40000 tokens it holds for this request now; shorten the conversation")
+    ).toEqual({ request: 90000, holds: 40000, where: 'memory', refused: true })
+    expect(
+      parseEngineCapacity('prompt exceeds the context window: 150000 tokens > 139249 maximum input tokens')
+    ).toEqual({ request: 150000, holds: 139249, where: 'window', refused: true })
+    expect(
+      parseEngineCapacity('prompt does not fit in the SSD cache: 30000 tokens; shorten the conversation')
+    ).toEqual({ request: 30000, holds: 30000, where: 'disk', refused: false })
+  })
+
+  it('leaves alone a request whose image is what does not fit', () => {
+    expect(
+      parseEngineCapacity("prompt does not fit in this server's memory: 9000 tokens > 4000 tokens it holds for this request now; send a smaller image, or restart")
+    ).toBeNull()
+  })
+
+  it('cuts tighter each time a chat already cut to fit is refused', () => {
+    clearEngineCapacity()
+    noteEngineCapacity('t', 30_000, 1000)
+    const first = chatBudget('t', 1000).threshold
+    noteEngineCapacity('t', 30_000, 2000, true)
+    const second = chatBudget('t', 2000).threshold
+    expect(second).toBeLessThan(first)
+    noteEngineCapacity('t', 30_000, 3000, true)
+    expect(chatBudget('t', 3000).threshold).toBeLessThan(second)
+    clearEngineCapacity()
+  })
+
+  it('keeps a chat within a window smaller than the long-chat threshold', () => {
+    const b = chatBudget('t', 0, 139_249)
+    expect(b.tight).toBe(true)
+    expect(b.threshold).toBeLessThan(139_249)
+    expect(b.keep + b.summaryOutput).toBeLessThan(b.threshold)
+    expect(chatBudget('t', 0, 1_000_000)).toEqual(DEFAULT_CHAT_BUDGET)
   })
 
   it('holds the chat within what the engine said, the tighter word winning, for a while', () => {
@@ -191,8 +257,88 @@ describe('trimToolOutputs', () => {
     expect(outputs.slice(0, 4).every((o) => o.endsWith(TRIMMED_TOOL_OUTPUT_NOTE))).toBe(true)
     expect(outputs[0].startsWith('page 0 ')).toBe(true)
     expect(outputs.slice(4).every((o) => o.length > 40_000)).toBe(true)
-    // What the chat keeps is untouched.
+    // What the chat keeps in store is untouched.
     expect((chat[1].parts[0] as { output: string }).output.length).toBeGreaterThan(40_000)
+  })
+})
+
+describe('trimToolOutputs over many calls', () => {
+  const calls = (n: number, chars = 20_000): UIMessage[] => [
+    msg('u1', 'user', 20),
+    ...Array.from(
+      { length: n },
+      (_, k) =>
+        ({
+          id: `a${k}`,
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-web_fetch',
+              toolCallId: `t${k}`,
+              state: 'output-available',
+              input: {},
+              output: `page ${k} ` + 'p'.repeat(chars),
+            },
+          ],
+        }) as unknown as UIMessage
+    ),
+  ]
+
+  it('keeps the start of the prompt the same for several calls after a cut', () => {
+    const remembered = new Map<string, number>()
+    let moved = 0
+    let last: string[] = []
+    for (let n = 1; n <= 30; n++) {
+      const now = trimToolOutputs(calls(n), 60_000, {}, remembered).map((m) => JSON.stringify(m))
+      if (last.some((m, i) => m !== now[i])) moved++
+      last = now
+    }
+    // Cut to just under the budget, every call past it would move the start.
+    expect(moved).toBeGreaterThan(0)
+    expect(moved).toBeLessThanOrEqual(6)
+  })
+
+  it('cuts even the newest outputs when they alone are over the budget', () => {
+    const out = trimToolOutputs(calls(2, 400_000), 20_000)
+    expect(JSON.stringify(out).length / 3.5).toBeLessThanOrEqual(20_000 + 100)
+  })
+})
+
+describe('a chat measured before it was compacted', () => {
+  it('is not read as its old size', () => {
+    const kept = {
+      ...msg('a9', 'assistant', 35_000),
+      metadata: { contextTokens: 25_000 },
+    } as UIMessage
+    const stored = { upToId: 'a8', summary: 'S', measured: 25_000, scale: 1.1 }
+    const chat = [...summaryMessages(stored), msg('u9', 'user'), kept, msg('u10', 'user')]
+    expect(measuredScale(chat)).toBeGreaterThan(2)
+    expect(measuredScale(chat, { stored })).toBe(1.1)
+  })
+})
+
+describe('summarizing a chat that already has a summary', () => {
+  it('keeps the earlier summary whole, whatever the budget', () => {
+    const summary = 'fact '.repeat(400)
+    const chat = [
+      ...summaryMessages({ upToId: 'a0', summary }),
+      ...Array.from({ length: 20 }, (_, i) => msg(`m${i}`, i % 2 ? 'assistant' : 'user', 9000)),
+    ]
+    const asked = condenseForSummary(chat, 2000)
+    expect(asked[0].content).toContain(summary.trim())
+    expect(asked.map((t) => t.role)).toEqual(asked.map((_, i) => (i % 2 ? 'assistant' : 'user')))
+  })
+})
+
+describe('deleting a chat', () => {
+  it('removes its summary and what was remembered of it', () => {
+    saveLongChatSummary('gone', { upToId: 'a1', summary: 'private' })
+    noteEngineCapacity('gone', 20_000)
+    trimmedOutputsOf('gone').set('t1', 300)
+    forgetLongChat('gone')
+    expect(loadLongChatSummary('gone')).toBeUndefined()
+    expect(chatBudget('gone')).toEqual(DEFAULT_CHAT_BUDGET)
+    expect(trimmedOutputsOf('gone').size).toBe(0)
   })
 })
 
