@@ -146,6 +146,16 @@ mod mock_socks5_tests {
                         return;
                     }
                     if &hdr == b"GE" {
+                        // Read the whole request first, as Tor does: closing
+                        // with bytes unread resets the connection on Windows,
+                        // and the answer is lost with it.
+                        let mut request = hdr.to_vec();
+                        let mut byte = [0u8; 1];
+                        while !request.ends_with(b"\r\n\r\n")
+                            && matches!(sock.read(&mut byte).await, Ok(1))
+                        {
+                            request.push(byte[0]);
+                        }
                         if is_tor {
                             let _ = sock
                                 .write_all(b"HTTP/1.0 501 Tor is not an HTTP Proxy\r\nContent-Type: text/html\r\n\r\n<html><h1>This is a SOCKs proxy, not an HTTP proxy.</h1></html>")
