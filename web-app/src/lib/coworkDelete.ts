@@ -1,6 +1,7 @@
 import { useCoworkSessions } from '@/hooks/useCoworkSessions'
 import { useCoworkRun } from '@/hooks/useCoworkRun'
 import { abortRun } from '@/lib/coworkRunner'
+import { forgetLongChat } from '@/lib/longChatCompaction'
 import { dropMonitorLane } from '@/lib/coworkMonitor'
 import { cancelAgentThreadBash, stopAgentSessionMonitors } from '@/lib/agentTools'
 
@@ -24,5 +25,6 @@ export function deleteCoworkConversation(id: string): void {
   void stopAgentSessionMonitors(id)
   dropMonitorLane(id)
   useCoworkRun.getState().clearMonitors(id)
+  forgetLongChat(id)
   useCoworkSessions.getState().deleteSession(id)
 }

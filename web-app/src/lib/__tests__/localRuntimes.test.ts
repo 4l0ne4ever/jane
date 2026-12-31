@@ -74,6 +74,28 @@ describe('helpers', () => {
 })
 
 describe('probeRuntime', () => {
+  it("reads a Splash model's context, vision and reasoning", async () => {
+    fetchTauri.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/v1/models')
+          ? json({
+              data: [
+                {
+                  id: 'meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K',
+                  context_length: 139249,
+                  input_modalities: ['text', 'image', 'pdf'],
+                  reasoning: { thinks: true, efforts: ['low', 'high'], default: 'high', off: false },
+                },
+              ],
+            })
+          : json({})
+      )
+    )
+    const { models } = await probeRuntime('splash', 'http://127.0.0.1:8000')
+    expect(models[0].contextLength).toBe(139249)
+    expect(models[0].capabilities).toEqual(expect.arrayContaining(['vision', 'reasoning']))
+  })
+
   it('lists Ollama models with sizes and flags embedding models', async () => {
     fetchTauri.mockImplementation((url: string) =>
       Promise.resolve(

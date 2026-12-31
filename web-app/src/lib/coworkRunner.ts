@@ -367,6 +367,11 @@ export type RunDeps = {
   /** Run one tool call. Must resolve, never reject. */
   dispatch: (call: PendingToolCall, signal: AbortSignal) => Promise<ToolOutcome>
   sink: StreamSink
+  /**
+   * Whether a step the engine just refused for its size is to be sent again:
+   * the transport cuts it to fit on the next send. Asked once per refusal.
+   */
+  retryRefused?: () => boolean
   /** Called once per completed step with everything that step produced. */
   onStep: (info: {
     step: number
@@ -534,6 +539,15 @@ export async function runTurn(opts: {
         retried = true
         console.warn(`[coworkRunner] ${result.errorText} — retrying once`)
         await new Promise((r) => setTimeout(r, SEND_RETRY_DELAY_MS))
+        continue
+      }
+      if (
+        !received &&
+        !result.aborted &&
+        !signal.aborted &&
+        result.errorText !== undefined &&
+        deps.retryRefused?.()
+      ) {
         continue
       }
       break

@@ -1,11 +1,12 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import type { UIMessage } from '@ai-sdk/react'
 import type * as ProviderCaps from '@/lib/providerCaps'
 
 // Capture what the chat sends and what it asks to summarize.
 const streamTextCalls: Array<Record<string, unknown>> = []
 const generateTextCalls: Array<Record<string, unknown>> = []
-const summary = vi.hoisted(() => ({ text: 'SUMMARY: the user researched HCIA-AI banks.' as string | Error }))
+const summary = vi.hoisted(() => ({ text: 'SUMMARY: the user researched HCIA-AI banks.' as string | Error, failures: [] as Error[] }))
+const streamed = vi.hoisted(() => ({ error: null as string | null, parts: [] as unknown[] }))
 const startMetadata: unknown[] = []
 
 const h = vi.hoisted(() => ({
@@ -38,6 +39,8 @@ vi.mock('ai', async () => {
     ...actual,
     generateText: async (args: Record<string, unknown>) => {
       generateTextCalls.push(args)
+      const failure = summary.failures.shift()
+      if (failure) throw failure
       if (summary.text instanceof Error) throw summary.text
       return { text: summary.text }
     },
@@ -46,7 +49,13 @@ vi.mock('ai', async () => {
       return {
         toUIMessageStream: (opts?: {
           messageMetadata?: (o: { part: { type: string } }) => unknown
+          onError?: (e: unknown) => string
+          onFinish?: (o: Record<string, unknown>) => void
         }) => {
+          if (streamed.error) {
+            opts?.onError?.(new Error(streamed.error))
+            opts?.onFinish?.({ isAborted: false, responseMessage: { parts: streamed.parts } })
+          }
           startMetadata.push(
             opts?.messageMetadata?.({ part: { type: 'start' } })
           )
@@ -181,6 +190,8 @@ import {
   SUMMARY_INPUT_TOKENS,
   clearEngineCapacity,
   noteEngineCapacity,
+  resetCapacityRetries,
+  takeCapacityRetry,
 } from '../longChatCompaction'
 
 const big = (n: number) => 'x'.repeat(n)
@@ -200,6 +211,11 @@ describe('CustomChatTransport long-chat compaction', () => {
     streamTextCalls.length = 0
     generateTextCalls.length = 0
     summary.text = 'SUMMARY: the user researched HCIA-AI banks.'
+    summary.failures = []
+    streamed.error = null
+    streamed.parts = []
+    clearEngineCapacity()
+    resetCapacityRetries('thread-1')
     localStorage.clear()
     h.getRelevantTools.mockReset()
     h.getRelevantTools.mockResolvedValue([])
@@ -293,5 +309,95 @@ describe('CustomChatTransport long-chat compaction', () => {
     const transport = new CustomChatTransport('sys', 'thread-1')
     await drain(await send(transport, [...longChat(), user('u10', 'alo')]))
     expect(sentText(streamTextCalls[0])).toContain('question 0')
+  })
+
+  describe('on Splash, with a window under 300K', () => {
+    beforeEach(() => {
+      h.providerId = 'splash'
+      h.assistantParameters = { max_context_tokens: 100_000 }
+    })
+    afterEach(() => {
+      h.providerId = 'openai'
+      h.assistantParameters = null
+    })
+    // ~10K tokens a turn.
+    const turns = (n: number): UIMessage[] =>
+      Array.from({ length: n }, (_, i) => [
+        user(`u${i}`, `question ${i}`),
+        assistant(`a${i}`, big(35_000)),
+      ]).flat()
+
+    it('summarizes once and sends the same start on the next turns', async () => {
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      const chat = [...turns(9), user('u9', 'alo')]
+      await drain(await send(transport, chat))
+      expect(generateTextCalls).toHaveLength(1)
+      expect(generateTextCalls[0].providerOptions).toEqual({ splash: { reasoningEffort: 'none' } })
+      const sent = sentText(streamTextCalls[0])
+      expect(sent).toContain('SUMMARY')
+      expect(sent).not.toContain('question 0')
+      expect(sent).toContain('alo')
+
+      for (let i = 0; i < 2; i++) {
+        chat.push(assistant(`b${i}`, 'short'), user(`v${i}`, 'more'))
+        await drain(await send(transport, chat))
+      }
+      expect(generateTextCalls).toHaveLength(1)
+      const first = streamTextCalls[0].messages as unknown[]
+      const last = streamTextCalls[2].messages as unknown[]
+      expect(last.slice(0, first.length)).toEqual(first)
+    })
+
+    it('does not compact again over a size reported before the cut', async () => {
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      const chat = turns(9)
+      chat[chat.length - 1] = {
+        ...chat[chat.length - 1],
+        metadata: { contextTokens: 95_000 },
+      } as UIMessage
+      chat.push(user('u9', 'alo'))
+      await drain(await send(transport, chat))
+      await drain(await send(transport, chat))
+      expect(generateTextCalls).toHaveLength(1)
+    })
+
+    it('cuts the oldest turns short when no summary can be written', async () => {
+      summary.text = new Error('engine busy')
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      await drain(await send(transport, [...turns(12), user('u12', 'alo')]))
+      const sent = sentText(streamTextCalls[0])
+      expect(sent.length / 3.5).toBeLessThan(100_000)
+      expect(sent).toContain('alo')
+      // Not kept: the next turn asks for a real one.
+      expect(localStorage.length).toBe(0)
+    })
+
+    it('asks again, smaller, when the summary itself is refused', async () => {
+      summary.failures = [
+        new Error('prompt does not fit in the SSD cache: 50000 tokens > 20000 tokens it holds for this request now'),
+      ]
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      await drain(await send(transport, [...turns(9), user('u9', 'alo')]))
+      expect(generateTextCalls).toHaveLength(2)
+      const size = (c: Record<string, unknown>) => JSON.stringify(c.messages).length / 3.5
+      expect(size(generateTextCalls[1])).toBeLessThan(20_000)
+      expect(sentText(streamTextCalls[0]).length / 3.5).toBeLessThan(20_000)
+      expect(sentText(streamTextCalls[0])).toContain('SUMMARY')
+    })
+
+    it('sends a refused turn again a few times, then stops', async () => {
+      streamed.error =
+        "prompt does not fit in this server's memory: 90000 tokens > 40000 tokens it holds for this request now; shorten the conversation"
+      // What a refusal in the middle of the stream leaves on the message.
+      streamed.parts = [{ type: 'step-start' }]
+      const transport = new CustomChatTransport('sys', 'thread-1')
+      let retries = 0
+      for (let i = 0; i < 6; i++) {
+        await drain(await send(transport, [user('u1', 'hello')]))
+        if (!takeCapacityRetry('thread-1')) break
+        retries++
+      }
+      expect(retries).toBe(2)
+    })
   })
 })

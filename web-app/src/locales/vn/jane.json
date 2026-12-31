@@ -404,6 +404,9 @@
     "compactingHint": "Cuộc trò chuyện đã quá {{tokens}}K token: Jane tóm tắt các lượt cũ nhất để model trả lời nhanh trở lại.",
     "compacted": "Đã thu gọn cuộc trò chuyện: các lượt cũ giờ là một bản tóm tắt.",
     "engineFull": "Splash lúc này chỉ chứa được {{holds}} token cho yêu cầu này, không đủ {{request}}: ổ đĩa sắp đầy nên bộ nhớ đệm SSD của nó nhỏ lại. Bấm Regenerate: Jane sẽ thu gọn chat cho vừa. Giải phóng ổ đĩa để Splash có lại chỗ.",
+    "engineFullMemory": "Bộ nhớ của Splash lúc này chỉ chứa được {{holds}} token cho yêu cầu này, không đủ {{request}}. Bấm Regenerate: Jane sẽ thu gọn chat cho vừa. Đóng bớt ứng dụng khác để Splash có lại chỗ.",
+    "engineFullWindow": "Đoạn chat dài {{request}} token, model chỉ nhận {{holds}}. Bấm Regenerate: Jane sẽ thu gọn chat cho vừa.",
+    "failedCut": "Không tóm tắt được cuộc trò chuyện: các lượt cũ nhất đã bị cắt ngắn để model nhận được.",
     "engineFullRetrying": "Splash không chứa nổi cả đoạn chat: Jane đã thu gọn cho vừa và làm tiếp từ chỗ các tool đã tìm được.",
     "failed": "Không thu gọn được cuộc trò chuyện; đã gửi đầy đủ."
   }

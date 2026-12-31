@@ -95,6 +95,7 @@ import { CoworkModelChip } from '@/containers/CoworkModelChip'
 import { ModelSettingSheet } from '@/containers/ModelSetting'
 import { collectCodeFileDiffs } from '@/lib/coworkDiffs'
 import { CoworkSandboxChip } from '@/containers/CoworkSandboxChip'
+import { summaryProviderOptions, takeCapacityRetry } from '@/lib/longChatCompaction'
 import { CoworkBudgetNotice } from '@/containers/CoworkBudgetNotice'
 import { CoworkRunNotice } from '@/containers/CoworkRunNotice'
 import { CoworkAskCard } from '@/containers/CoworkAskCard'
@@ -812,6 +813,7 @@ export function CoworkPage() {
               trigger: 'submit-message',
               messageId: undefined,
             } as any),
+          retryRefused: () => takeCapacityRetry(sid),
           dispatch: (call) =>
             // Timed through the shared runtime store, which is what puts a
             // ticking duration on the tool's own card. Calls run one at a time
@@ -1233,7 +1235,13 @@ export function CoworkPage() {
     }
     try {
       const model = await ModelFactory.createModel(selectedModel.id, provider)
-      const result = await compactMessages(msgs, MANUAL_COMPACT_CONFIG, model)
+      const result = await compactMessages(
+        msgs,
+        MANUAL_COMPACT_CONFIG,
+        model,
+        0,
+        summaryProviderOptions(selectedProvider, undefined)
+      )
       if (result.trimmedCount === 0 || !result.compactedSummary) {
         toast(t('common:cmdNothingToCompact'))
         return

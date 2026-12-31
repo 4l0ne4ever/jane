@@ -13,7 +13,7 @@ import { fetch as fetchTauri } from '@tauri-apps/plugin-http'
 import { archFromHeader, type GgufArch } from '@/lib/ggufMetadata'
 
 /** The official Splash release Jane installs; mirrors `SPLASH_VERSION` in Rust. */
-export const SPLASH_VERSION = '1.8.0'
+export const SPLASH_VERSION = '1.9.3'
 
 /** Whether `version` (e.g. "1.7.8") is older than the release Jane installs. */
 export function splashIsOutdated(version: string | null | undefined): boolean {
@@ -310,7 +310,7 @@ interface SplashModelEntry {
   max_context_length?: number
   context_window?: number
   input_modalities?: string[]
-  reasoning_efforts?: string[]
+  reasoning?: { thinks?: boolean | null; efforts?: string[] }
 }
 
 async function probeSplash(host: string): Promise<RuntimeProbe> {
@@ -330,7 +330,7 @@ async function probeSplash(host: string): Promise<RuntimeProbe> {
     if (m.input_modalities?.some((mod) => /image|vision/i.test(mod))) {
       caps.add('vision')
     }
-    if ((m.reasoning_efforts?.length ?? 0) > 0 || /qwen|flint|inkling|r1|think/i.test(m.id)) {
+    if (m.reasoning?.thinks || (m.reasoning?.efforts?.length ?? 0) > 0 || /qwen|flint|inkling|r1|think/i.test(m.id)) {
       caps.add('reasoning')
     }
     return {

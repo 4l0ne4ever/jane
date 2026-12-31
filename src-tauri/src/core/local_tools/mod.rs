@@ -78,10 +78,10 @@ pub struct LocalToolStatus {
 }
 
 /// The official Splash release Jane installs (github.com/incoai/splash).
-pub const SPLASH_VERSION: &str = "1.8.0";
+pub const SPLASH_VERSION: &str = "1.9.3";
 /// SHA-256 of that release's macOS tarball, as its SHA256SUMS lists it.
 pub const SPLASH_TARBALL_SHA256: &str =
-    "b7c16546f663a8ba40270951248db0ee7c72ec482f644fa574cac30e80a9255a";
+    "d6af21edb269290b286c270b1e5f9e866561f49c56eb65f7e15e3ed6d1b19756";
 
 /// The official tarball of [`SPLASH_VERSION`]: Python, engine and kernels,
 /// ready to run (the same file Homebrew's formula installs).

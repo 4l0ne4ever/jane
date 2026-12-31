@@ -75,7 +75,7 @@ describe('Local runtimes page', () => {
     h.invoke.mockImplementation((cmd: string) => {
       if (cmd === 'detect_local_tools')
         return Promise.resolve([
-          { id: 'splash', installed: true, path: '/Users/x/.jane/splash/splash', version: '1.8.0', can_install: true, managed: true },
+          { id: 'splash', installed: true, path: '/Users/x/.jane/splash/splash', version: '1.9.3', can_install: true, managed: true },
         ])
       if (cmd === 'splash_installed_models') return Promise.resolve([installed])
       if (cmd === 'serve_splash_model') return new Promise(() => {})

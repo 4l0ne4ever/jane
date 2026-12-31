@@ -77,8 +77,16 @@ import {
   type ContextManagerConfig,
 } from './context-manager'
 import {
+  CAPACITY_RETRIES,
   SUMMARIZER_SYSTEM,
+  SUMMARY_THINKING_TOKENS,
   applyStoredSummary,
+  digestOfTurns,
+  lastReportedSize,
+  measuredScale,
+  trimmedOutputsOf,
+  type ChatSizing,
+  type LongChatSummary,
   chatBudget,
   markCapacityRetry,
   noteEngineCapacity,
@@ -824,6 +832,20 @@ const LOOPBACK_HOSTS: Record<string, true> = {
  * local llama-server). Their 5xx is deterministic and a retry re-runs the
  * whole prompt, so such requests are not retried.
  */
+const ENGINE_FULL_KEYS = {
+  disk: 'jane:longChat.engineFull',
+  memory: 'jane:longChat.engineFullMemory',
+  window: 'jane:longChat.engineFullWindow',
+} as const
+
+/** Estimated tokens of the tool definitions sent with a request. */
+function estimateToolTokens(tools: Record<string, Tool>): number {
+  return Object.entries(tools).reduce((sum, [name, tool]) => {
+    const schema = (tool.inputSchema as { jsonSchema?: unknown } | undefined)?.jsonSchema
+    return sum + estimateTokens(JSON.stringify([name, tool.description, schema]))
+  }, 0)
+}
+
 export function isLocalChatServer(
   providerId: string,
   baseUrl: string | undefined
@@ -1185,12 +1207,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
   }
 
   /**
-   * A chat past LONG_CHAT_TOKENS with its oldest turns replaced by a summary
-   * (see longChatCompaction). The summary this thread already has is reused
-   * while the chat stays under the threshold with it; a new one is asked of
-   * the model with the conversation sent as it is for chatting (the same
-   * system prompt and tools), so the engine reads it from its prompt cache.
-   * Any failure leaves the chat as it was.
+   * A chat past its budget (LONG_CHAT_TOKENS, or less where the engine takes
+   * less) with its oldest turns replaced by a summary (see
+   * longChatCompaction). The summary this thread already has is reused while
+   * the chat stays under the budget with it. When no summary can be written,
+   * the chat goes as it was, or, where the engine would refuse it whole, with
+   * its oldest turns cut short.
    */
   protected async compactLongChat(
     messages: UIMessage[],
@@ -1198,15 +1220,40 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     opts: {
       providerOptions?: Parameters<typeof generateText>[0]['providerOptions']
       abortSignal?: AbortSignal
-    }
+      /** The context window the chat has to fit; 0 or absent when unknown. */
+      window?: number
+      /** Estimated tokens of the system prompt and tools sent with it. */
+      overhead?: number
+      /** Tokens the summary may take to think, on top of its own. */
+      thinkingTokens?: number
+      /** The model that writes the summary; the chat's own by default. */
+      summarizer?: () => Promise<LanguageModel>
+    },
+    attempt = 0
   ): Promise<UIMessage[]> {
     const stored = loadLongChatSummary(threadId)
-    const base = applyStoredSummary(messages, stored) ?? messages
-    // The default, or within what the engine said it holds for this chat.
-    const budget = chatBudget(threadId)
+    const applied = applyStoredSummary(messages, stored)
+    const budget = chatBudget(threadId, Date.now(), opts.window)
+    const sizing = { overhead: opts.overhead, stored: applied ? stored : undefined }
     // What the turns kept still weigh is cut from their older tool outputs.
-    const fit = (ms: UIMessage[]) => trimToolOutputs(ms, budget.threshold)
-    const cut = planLongChatCut(base, budget.threshold, budget.keep)
+    const trimmed = trimmedOutputsOf(threadId)
+    const fit = (ms: UIMessage[], by: ChatSizing = sizing) =>
+      trimToolOutputs(ms, budget.threshold, by, trimmed)
+    // Outputs cut before stay cut; the budget is for what is left to decide.
+    const base = trimToolOutputs(applied ?? messages, Infinity, sizing, trimmed)
+    const scale = measuredScale(base, sizing)
+    // The kept turns go with the summary, the system prompt and the tools:
+    // together they stay under the budget, or the next turn compacts again.
+    const keep = budget.tight
+      ? Math.min(
+          budget.keep,
+          Math.max(
+            0,
+            budget.threshold * 0.8 - (opts.overhead ?? 0) * scale - budget.summaryOutput
+          )
+        )
+      : budget.keep
+    const cut = planLongChatCut(base, budget.threshold, keep, sizing)
     if (cut === null || !this.model) return fit(base)
     const covered = base.slice(0, cut)
     const upTo = [...covered].reverse().find((m) => !isSummaryMessage(m))
@@ -1219,31 +1266,53 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         tokens: Math.round(budget.threshold / 1000),
       }),
     })
+    const measured = lastReportedSize(base)
+    const withSummary = (summary: string): LongChatSummary => ({
+      upToId: upTo.id,
+      summary,
+      ...(measured ? { measured, scale } : {}),
+    })
+    const send = (next: LongChatSummary) =>
+      fit([...summaryMessages(next), ...base.slice(cut)], {
+        overhead: opts.overhead,
+        stored: next,
+      })
     try {
       // The old turns condensed, without the chat's system prompt and tools:
       // sent as they are, they would be re-read whole, for as long as the
       // slow turn this is meant to spare.
       const { text } = await generateText({
-        model: this.model,
+        model: opts.summarizer ? await opts.summarizer() : this.model,
         system: SUMMARIZER_SYSTEM,
-        messages: condenseForSummary(covered, budget.summaryInput),
+        messages: condenseForSummary(covered, Math.floor(budget.summaryInput / scale)),
         ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
-        maxOutputTokens: 4096,
+        maxOutputTokens: budget.summaryOutput + (opts.thinkingTokens ?? 0),
         maxRetries: 0,
         abortSignal: opts.abortSignal,
       })
       const summary = cleanSummary(text)
       if (!summary) throw new Error('empty summary')
-      const next = { upToId: upTo.id, summary }
+      const next = withSummary(summary)
       saveLongChatSummary(threadId, next)
       toast.success(t('jane:longChat.compacted'), { id: toastId })
-      return fit([...summaryMessages(next), ...base.slice(cut)])
+      return send(next)
     } catch (error) {
       if (opts.abortSignal?.aborted) {
         toast.dismiss(toastId)
         throw error
       }
-      console.warn('[long-chat] summarizing failed, sending the chat as it is:', error)
+      // The engine takes even less than the summary's own request: cut to that.
+      const capacity = parseEngineCapacity(error instanceof Error ? error.message : String(error))
+      if (capacity && threadId && attempt < CAPACITY_RETRIES) {
+        noteEngineCapacity(threadId, capacity.holds, Date.now(), budget.tight)
+        return this.compactLongChat(messages, threadId, opts, attempt + 1)
+      }
+      console.warn('[long-chat] summarizing failed:', error)
+      if (budget.tight) {
+        toast.error(t('jane:longChat.failedCut'), { id: toastId })
+        // Not saved: the next turn asks for a real summary again.
+        return send(withSummary(digestOfTurns(covered, budget.summaryOutput)))
+      }
       toast.error(t('jane:longChat.failed'), { id: toastId })
       return fit(base)
     }
@@ -1815,6 +1884,10 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
 
     // Past LONG_CHAT_TOKENS a chat is summarized whatever the window, so a
     // cache miss never means re-reading hundreds of thousands of tokens.
+    // On Splash the window is part of that budget too: its summary is kept, so
+    // the prompt's beginning stays put and its cache keeps working, where
+    // compactMessages below would write another one on every request.
+    const compactsToWindow = providerId === 'splash' && autoCompact && !!this.model
     let effectiveMessages =
       autoCompact && this.model
         ? await this.compactLongChat(messagesToConvert, threadId, {
@@ -1823,9 +1896,26 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
               buildReasoningProviderOptions(providerId, selectedModel)
             ),
             abortSignal: options.abortSignal,
+            ...(compactsToWindow
+              ? {
+                  window: maxContextTokens,
+                  overhead: estimateTokens(effectiveSystem ?? '') + estimateToolTokens(this.tools),
+                  thinkingTokens: SUMMARY_THINKING_TOKENS,
+                  // Without the chat's sampling parameters: they are written
+                  // over the request, its output limit and `stream` included.
+                  summarizer: () =>
+                    this.createModelOrAbort(
+                      modelId,
+                      provider,
+                      {},
+                      providerId,
+                      options.abortSignal
+                    ),
+                }
+              : {}),
           })
         : messagesToConvert
-    if (maxContextTokens > 0) {
+    if (maxContextTokens > 0 && !compactsToWindow) {
       const contextConfig: ContextManagerConfig = {
         maxContextTokens,
         maxOutputTokens: maxOutputTokens ?? 2048,
@@ -1927,6 +2017,13 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
     useAppState.getState().updateThreadLiveTokenStats(threadId, undefined)
 
     const turnModel = this.model
+    // Whether this prompt was already cut to a limit, and whether it was refused.
+    const wasTight = chatBudget(
+      threadId,
+      Date.now(),
+      compactsToWindow ? maxContextTokens : 0
+    ).tight
+    let engineRefused = false
     const result = streamText({
       model: turnModel,
       messages: modelMessages,
@@ -1997,10 +2094,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
         // Splash refusing a prompt its SSD cache cannot hold now: remember
         // what it holds, so the next send of this chat is cut to fit.
         const capacity = parseEngineCapacity(baseMessage)
-        if (capacity) {
-          noteEngineCapacity(threadId, capacity.holds)
+        if (capacity && autoCompact) {
+          engineRefused = true
+          noteEngineCapacity(threadId, capacity.holds, Date.now(), wasTight)
+          if (!capacity.refused) return baseMessage
           markCapacityRetry(threadId)
-          return i18n.t('jane:longChat.engineFull', {
+          return i18n.t(ENGINE_FULL_KEYS[capacity.where], {
             request: capacity.request.toLocaleString(),
             holds: capacity.holds.toLocaleString(),
           })
@@ -2014,7 +2113,12 @@ export class CustomChatTransport implements ChatTransport<UIMessage> {
       },
       onFinish: ({ responseMessage, isAborted }) => {
         this.releaseStream(threadId, myGeneration)
-        if (responseMessage && !isAborted && responseMessage.parts.length > 0) {
+        if (
+          responseMessage &&
+          !isAborted &&
+          !engineRefused &&
+          responseMessage.parts.length > 0
+        ) {
           resetCapacityRetries(threadId)
         }
         if (responseMessage) {

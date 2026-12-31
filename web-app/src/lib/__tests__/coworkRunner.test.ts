@@ -679,6 +679,41 @@ describe('dropped-connection retry', () => {
   })
 })
 
+describe('a step the engine refused for its size', () => {
+  const refusal: UIMessageChunk[] = [{ type: 'error', errorText: 'too big' } as UIMessageChunk]
+
+  it('is sent again when the transport can cut it to fit', async () => {
+    const d = {
+      ...deps([refusal, textStep('done')]),
+      retryRefused: vi.fn(() => true),
+    }
+    const out = await runTurn({
+      messages: [user('hi')],
+      deps: d,
+      signal: new AbortController().signal,
+    })
+    expect(out.stoppedBy).toBe('done')
+    expect(d.sendStep).toHaveBeenCalledTimes(2)
+    expect(d.retryRefused).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends the run once no more retries are given', async () => {
+    let left = 2
+    const d = {
+      ...deps([refusal, refusal, refusal, refusal]),
+      retryRefused: () => left-- > 0,
+    }
+    const out = await runTurn({
+      messages: [user('hi')],
+      deps: d,
+      signal: new AbortController().signal,
+    })
+    expect(out.stoppedBy).toBe('error')
+    expect(out.errorText).toBe('too big')
+    expect(d.sendStep).toHaveBeenCalledTimes(3)
+  })
+})
+
 describe('isRetryableSendError', () => {
   it('recognises the stale keep-alive family and failed connects', () => {
     for (const msg of [

@@ -182,7 +182,8 @@ export async function compactMessages(
   messages: UIMessage[],
   config: ContextManagerConfig,
   model: LanguageModel,
-  systemPromptTokens: number = 0
+  systemPromptTokens: number = 0,
+  providerOptions?: Parameters<typeof generateText>[0]['providerOptions']
 ): Promise<TrimResult> {
   const { maxContextTokens, maxOutputTokens } = config
 
@@ -240,7 +241,9 @@ export async function compactMessages(
       system: COMPACT_SYSTEM_PROMPT,
       prompt: `Summarize this conversation excerpt:\n\n${truncated}`,
       maxOutputTokens: summaryOutputTokens,
+      ...(providerOptions ? { providerOptions } : {}),
     })
+    if (!summary.trim()) throw new Error('empty summary')
 
     // Inject the summary as a system message so models treat it as context
     // rather than as a user turn (which could confuse turn-taking logic).
@@ -255,15 +258,17 @@ export async function compactMessages(
       ],
     }
 
-    // Re-trim: the summary message itself consumes tokens, so the combined
-    // set (summary + kept messages) may exceed the input budget. Run
-    // trimMessages again on the merged list to guarantee we stay within
-    // the context window.
-    const merged = [summaryMessage, ...trimResult.messages]
-    const refit = trimMessages(merged, config, systemPromptTokens)
+    // The kept messages fill the budget on their own, so the summary's share
+    // is taken from them, oldest first. Trimmed as one list, the summary would
+    // be the oldest and the first to go.
+    const refit = trimMessages(
+      trimResult.messages,
+      config,
+      systemPromptTokens + estimateMessageTokens(summaryMessage)
+    )
 
     return {
-      messages: refit.messages,
+      messages: [summaryMessage, ...refit.messages],
       trimmedCount: trimResult.trimmedCount + refit.trimmedCount,
       compactedSummary: summary,
     }
