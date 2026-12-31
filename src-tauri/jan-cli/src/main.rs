@@ -18,7 +18,8 @@ use app_lib::core::cli::{
     cli_agent_config_list, cli_agent_config_path, cli_agent_config_set, cli_agent_config_unset,
     cli_agent_run, cli_agent_status, cli_agent_step, cli_agent_ui, cli_delete_thread,
     cli_get_thread, cli_list_messages, cli_list_threads, cli_plugin_install, cli_plugin_list,
-    cli_plugin_remove, cli_plugin_search, cli_web_search_reset, cli_web_search_set,
+    cli_plugin_remove, cli_plugin_search, cli_tor_blocklist_update, cli_tor_search_reset, cli_tor_search_set,
+    cli_tor_search_status, cli_web_search_reset, cli_web_search_set,
     cli_web_search_status, cli_worktrees_list, cli_worktrees_prune, ResumeRequest, SessionFlags,
 };
 use std::fmt::Write as _;
@@ -682,6 +683,42 @@ enum AgentConfigCommands {
         #[arg(long, value_name = "URL", requires = "provider")]
         endpoint: Option<String>,
         /// Go back to the default backend
+        #[arg(long)]
+        reset: bool,
+    },
+    /// Configure Tor / Deep Web search (`tor_search` / `tor_fetch`; no flags: show it)
+    TorSearch {
+        /// Offer and run tor_search/tor_fetch (default false: the tools are off)
+        #[arg(long, conflicts_with = "reset")]
+        enabled: Option<bool>,
+        /// Search engine: auto (default), torch, haystak, tor66, ahmia, duckduckgo, searxng, custom
+        #[arg(long, conflicts_with = "reset")]
+        provider: Option<String>,
+        /// Custom SOCKS5h proxy URL (e.g. socks5h://127.0.0.1:9050; "" clears to auto-probe 9050/9150)
+        #[arg(long, conflicts_with = "reset")]
+        socks_proxy: Option<String>,
+        /// Custom engine or SearXNG URL ("" clears it)
+        #[arg(long, value_name = "URL", conflicts_with = "reset")]
+        endpoint: Option<String>,
+        /// Allow clearweb HTTP(S) URLs over Tor (default false = .onion only)
+        #[arg(long, conflicts_with = "reset")]
+        allow_clearweb: Option<bool>,
+        /// Require confirmation for mutating/exec/MCP tools after Tor tools run (default true)
+        #[arg(long, conflicts_with = "reset")]
+        taint_guard: Option<bool>,
+        /// Block Ahmia's list of child sexual abuse sites plus your own entries (default true)
+        #[arg(long, conflicts_with = "reset")]
+        blocklist: Option<bool>,
+        /// Add a host, URL or MD5 to your own blocklist (repeatable)
+        #[arg(long, value_name = "ENTRY", conflicts_with = "reset")]
+        blocklist_add: Vec<String>,
+        /// Remove an entry from your own blocklist (repeatable)
+        #[arg(long, value_name = "ENTRY", conflicts_with = "reset")]
+        blocklist_remove: Vec<String>,
+        /// Download Ahmia's list again now (through Tor only)
+        #[arg(long, conflicts_with = "reset")]
+        blocklist_update: bool,
+        /// Reset Tor search settings to defaults
         #[arg(long)]
         reset: bool,
     },
@@ -1445,6 +1482,57 @@ fn handle_agent_config(cmd: AgentConfigCommands) -> Result<(), String> {
                 println!("Web search now uses '{provider}' ({})", path.display());
             } else {
                 let status = cli_web_search_status();
+                println!("{}", serde_json::to_string_pretty(&status).unwrap());
+            }
+            Ok(())
+        }
+        AgentConfigCommands::TorSearch {
+            enabled,
+            provider,
+            socks_proxy,
+            endpoint,
+            allow_clearweb,
+            taint_guard,
+            blocklist,
+            blocklist_add,
+            blocklist_remove,
+            blocklist_update,
+            reset,
+        } => {
+            if reset {
+                let path = cli_tor_search_reset()?;
+                println!("Tor search reset to defaults in {}", path.display());
+            } else if enabled.is_some()
+                || provider.is_some()
+                || socks_proxy.is_some()
+                || endpoint.is_some()
+                || allow_clearweb.is_some()
+                || taint_guard.is_some()
+                || blocklist.is_some()
+                || !blocklist_add.is_empty()
+                || !blocklist_remove.is_empty()
+            {
+                let path = cli_tor_search_set(
+                    enabled,
+                    provider,
+                    socks_proxy,
+                    endpoint,
+                    allow_clearweb,
+                    taint_guard,
+                    blocklist,
+                    blocklist_add,
+                    blocklist_remove,
+                )?;
+                println!("Tor search settings updated in {}", path.display());
+                if blocklist_update {
+                    let status = cli_tor_blocklist_update()?;
+                    println!("{}", serde_json::to_string_pretty(&status).unwrap());
+                }
+            } else if blocklist_update {
+                let status = cli_tor_blocklist_update()?;
+                println!("{}", serde_json::to_string_pretty(&status).unwrap());
+            } else {
+                let status = cli_tor_search_status();
                 println!("{}", serde_json::to_string_pretty(&status).unwrap());
             }
             Ok(())

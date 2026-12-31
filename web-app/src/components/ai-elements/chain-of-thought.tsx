@@ -28,6 +28,7 @@ import {
 import { Streamdown } from 'streamdown'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { formatCompactDuration } from '@/lib/duration'
+import { REASONING_COMPONENTS } from './reasoning'
 import { Shimmer } from './shimmer'
 import { useReleaseScrollLock } from './conversation'
 import {
@@ -350,7 +351,11 @@ export const ChainOfThoughtText = memo(
       {...props}
     >
       <div className="ml-2 pl-4 border-l-2 border-dotted">
-        <Streamdown animate={true} animationDuration={500}>
+        <Streamdown
+          animate={true}
+          animationDuration={500}
+          components={REASONING_COMPONENTS}
+        >
           {children}
         </Streamdown>
       </div>

@@ -1884,6 +1884,12 @@ __metadata:
   languageName: node
   linkType: soft
 
+"@janhq/tauri-plugin-torsearch-api@link:../src-tauri/plugins/tauri-plugin-torsearch::locator=%40janhq%2Fweb-app%40workspace%3Aweb-app":
+  version: 0.0.0-use.local
+  resolution: "@janhq/tauri-plugin-torsearch-api@link:../src-tauri/plugins/tauri-plugin-torsearch::locator=%40janhq%2Fweb-app%40workspace%3Aweb-app"
+  languageName: node
+  linkType: soft
+
 "@janhq/tauri-plugin-vector-db-api@link:../../src-tauri/plugins/tauri-plugin-vector-db::locator=%40janhq%2Frag-extension%40workspace%3Aextensions%2Frag-extension":
   version: 0.0.0-use.local
   resolution: "@janhq/tauri-plugin-vector-db-api@link:../../src-tauri/plugins/tauri-plugin-vector-db::locator=%40janhq%2Frag-extension%40workspace%3Aextensions%2Frag-extension"
@@ -1941,6 +1947,7 @@ __metadata:
     "@janhq/tauri-plugin-extensions-api": "link:../src-tauri/plugins/tauri-plugin-extensions"
     "@janhq/tauri-plugin-hardware-api": "link:../src-tauri/plugins/tauri-plugin-hardware"
     "@janhq/tauri-plugin-llamacpp-api": "link:../src-tauri/plugins/tauri-plugin-llamacpp"
+    "@janhq/tauri-plugin-torsearch-api": "link:../src-tauri/plugins/tauri-plugin-torsearch"
     "@janhq/tauri-plugin-websearch-api": "link:../src-tauri/plugins/tauri-plugin-websearch"
     "@radix-ui/react-accordion": "npm:1.2.11"
     "@radix-ui/react-avatar": "npm:1.1.10"

@@ -167,7 +167,8 @@ test-rust: stub-resources
 	cargo test --locked --manifest-path src-tauri/plugins/tauri-plugin-extensions/Cargo.toml
 	cargo test --locked --manifest-path src-tauri/plugins/tauri-plugin-llamacpp/Cargo.toml
 	cargo test --locked --manifest-path src-tauri/utils/Cargo.toml
-	# No --locked: this crate gitignores its Cargo.lock, as rust-check.yml assumes.
+	# No --locked: these crates gitignore their Cargo.lock, as rust-check.yml assumes.
+	cargo test --manifest-path src-tauri/plugins/tauri-plugin-torsearch/Cargo.toml
 	# The unit tests that run the shell for real are ignored on Windows, where
 	# sandbox_spawn covers them (it needs its own main to host the helper re-exec).
 	cargo test --manifest-path src-tauri/plugins/tauri-plugin-agent-tools/Cargo.toml --no-default-features --lib --test sandbox_spawn

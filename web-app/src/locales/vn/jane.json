@@ -274,13 +274,15 @@
       "ollama": "Chạy model từ thư viện Ollama",
       "lmstudio": "LM Studio không cần app desktop (GGUF + MLX)",
       "splash": "Engine Apple Silicon có DFlash2 speculative decoding",
-      "hf": "Tải model từ Hugging Face"
+      "hf": "Tải model từ Hugging Face",
+      "tor": "Tor SOCKS5h proxy cục bộ cho tìm kiếm .onion"
     },
     "desc": {
       "ollama": "Chạy model ngay trên máy, tải model từ thư viện Ollama.",
       "lmstudio": "Bản dòng lệnh của LM Studio (llmster): không cần app desktop, chạy model GGUF và MLX (trên chip Apple).",
       "splash": "Engine chạy local cho Apple Silicon (DFlash2 speculative decoding và Metal kernels).",
-      "hf": "Lệnh `hf`: tải model và đăng nhập Hugging Face để tải model có giới hạn truy cập."
+      "hf": "Lệnh `hf`: tải model và đăng nhập Hugging Face để tải model có giới hạn truy cập.",
+      "tor": "Gói Tor Expert Bundle chính thức (xác thực SHA-256) cung cấp SOCKS5h proxy cục bộ cho tìm kiếm Tor / Deep Web."
     },
     "optional": "Tuỳ chọn",
     "otherTools": "Công cụ khác"

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useAppState } from '@/hooks/useAppState'
 import { getProviderMeta, useWebSearchConfig } from '@/hooks/useWebSearchConfig'
+import { TOR_SEARCH_PROVIDERS, useTorSearchConfig } from '@/hooks/useTorSearchConfig'
 import { resolveToolOrigin, type ToolOrigin } from '@/lib/toolOrigin'
 import { AGENT_TOOL_NAMES, isRecordedShellCall } from '@/lib/agentTools'
 
@@ -20,6 +21,11 @@ export const useToolOrigin = (toolName: string): ToolOrigin | undefined => {
     (s) => getProviderMeta(s.searchProvider).label
   )
   const webSearchEnabled = useWebSearchConfig((s) => s.webSearchEnabled)
+  const torSearchProviderLabel = useTorSearchConfig(
+    (s) =>
+      TOR_SEARCH_PROVIDERS.find((p) => p.id === s.provider)?.label ?? 'Tor'
+  )
+  const torSearchEnabled = useTorSearchConfig((s) => s.enabled)
 
   return useMemo(
     () =>
@@ -29,6 +35,8 @@ export const useToolOrigin = (toolName: string): ToolOrigin | undefined => {
         isAgentTool,
         webSearchProviderLabel,
         webSearchEnabled,
+        torSearchProviderLabel,
+        torSearchEnabled,
       }),
     [
       toolName,
@@ -37,6 +45,8 @@ export const useToolOrigin = (toolName: string): ToolOrigin | undefined => {
       isAgentTool,
       webSearchProviderLabel,
       webSearchEnabled,
+      torSearchProviderLabel,
+      torSearchEnabled,
     ]
   )
 }

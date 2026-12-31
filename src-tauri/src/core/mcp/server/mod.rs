@@ -27,7 +27,7 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler};
 use tauri_plugin_agent_tools::tools::gate::{
-    resolve_decision, Decision, DenyReason, GateContext, PromptKind, SessionGrants,
+    Decision, DenyReason, GateContext, PromptKind, SessionGrants,
 };
 use tauri_plugin_agent_tools::tools::handlers::{execute_builtin, tool_result_failed};
 use tauri_plugin_agent_tools::tools::schema::{builtin_tool_schemas, search_tool_schemas};
@@ -106,6 +106,8 @@ pub struct ServeOptions {
     pub served: ServedTools,
     /// Backend for `web_search`/`web_fetch`. `None` keeps the default.
     pub web_search: Option<tauri_plugin_websearch::provider::WebSearchConfig>,
+    /// Backend for `tor_search`/`tor_fetch`. `None` keeps the default fail-closed Tor config.
+    pub tor_search: Option<tauri_plugin_torsearch::adapters::TorSearchConfig>,
 }
 
 impl ServeOptions {
@@ -123,6 +125,7 @@ impl ServeOptions {
             scratch_root: None,
             served: ServedTools::default(),
             web_search: None,
+            tor_search: None,
         }
     }
 }
@@ -138,6 +141,9 @@ pub struct JanToolServer {
     /// sandboxed: a served client is a program, not a user at the terminal,
     /// and there is no one here to approve reaching keys or hooks.
     hidden_root: Option<std::path::PathBuf>,
+    /// Session-scoped Tor taint flag: once `tor_search`/`tor_fetch` runs over
+    /// MCP, mutating/exec tools are refused because MCP has no interactive prompt.
+    tor_tainted: Arc<tauri_plugin_torsearch::TorSession>,
 }
 
 impl JanToolServer {
@@ -145,6 +151,7 @@ impl JanToolServer {
         Self {
             hidden_root: crate::core::agent::project::hidden_root(true),
             opts: Arc::new(opts),
+            tor_tainted: Default::default(),
         }
     }
 
@@ -172,6 +179,10 @@ impl JanToolServer {
                 if !self.opts.served.is_served(&name) {
                     return None;
                 }
+                // Off until `[tor_search] enabled = true`, like the agent's own run.
+                if matches!(name.as_str(), "tor_search" | "tor_fetch") && !self.tor_tools_enabled() {
+                    return None;
+                }
                 let description = function
                     .get("description")
                     .and_then(|d| d.as_str())
@@ -188,6 +199,11 @@ impl JanToolServer {
                 ))
             })
             .collect()
+    }
+
+    /// Whether the operator switched the Tor tools on.
+    fn tor_tools_enabled(&self) -> bool {
+        self.opts.tor_search.as_ref().is_some_and(|c| c.enabled)
     }
 
     /// The tool context a served call runs against.
@@ -210,7 +226,8 @@ impl JanToolServer {
             &self.opts.enabled_skills,
         ))
         .with_skill_user_root(self.opts.user_store_root.as_deref())
-        .with_web_search(self.opts.web_search.as_ref());
+        .with_web_search(self.opts.web_search.as_ref())
+        .with_tor_search(self.opts.tor_search.as_ref());
         if let Some(scratch) = self.opts.scratch_root.as_deref() {
             ctx = ctx.with_scratch_root(scratch);
         }
@@ -240,7 +257,22 @@ impl JanToolServer {
                 Vec::new(),
             );
         }
-        let decision = resolve_decision(
+        let taint_guard = self.opts.tor_search.as_ref().map(|c| c.taint_guard).unwrap_or(true);
+        let is_tor = matches!(tool.name, "tor_search" | "tor_fetch");
+        if is_tor {
+            // Judged by what was read before this call. The client does not
+            // pass on what its user typed, so only addresses seen here open.
+            if tool.name == "tor_fetch" {
+                let url = args.get("url").and_then(|v| v.as_str()).unwrap_or_default();
+                let enforce = taint_guard && self.tor_tainted.is_tainted();
+                if let Err(refusal) = self.tor_tainted.admit_fetch(url, enforce) {
+                    return (format!("ERROR: {refusal}"), Vec::new());
+                }
+            }
+            self.tor_tainted.taint();
+        }
+        let is_tainted = taint_guard && self.tor_tainted.is_tainted();
+        let decision = tauri_plugin_agent_tools::tools::gate::resolve_decision_with_cwd_and_taint(
             tool,
             args,
             &GateContext {
@@ -250,8 +282,10 @@ impl JanToolServer {
                 write_roots: &[],
                 hidden_root: self.hidden_root.as_deref(),
             },
+            None,
             &Default::default(),
             &SessionGrants::default(),
+            is_tainted,
         );
         match decision {
             Decision::Allow => {}
@@ -284,9 +318,22 @@ impl JanToolServer {
                 )
             }
             // An in-project write or a shell command: the opt-in that made the
-            // tool servable is the approval, so run it. `is_served` already
-            // refused the tool when the opt-in was absent.
-            Decision::Prompt(PromptKind::Write) | Decision::Prompt(PromptKind::Exec) => {}
+            // tool servable is the approval, unless Tor Taint Guard is active
+            // (after `tor_search`/`tor_fetch`, mutating/exec tools require
+            // interactive user approval that an MCP server cannot obtain).
+            Decision::Prompt(PromptKind::Write | PromptKind::Exec | PromptKind::ClearNet) => {
+                if is_tainted {
+                    return (
+                        format!(
+                            "ERROR: tool '{name}' was refused by Tor Taint Guard: untrusted Tor \
+                             data has entered this session and an MCP server cannot prompt the \
+                             user for tools that change things, run commands or use the \
+                             normal network."
+                        ),
+                        Vec::new(),
+                    );
+                }
+            }
             // Escapes the served root. There is no one to ask, and the whole
             // point of a served root is that it holds, so refuse.
             Decision::Prompt(kind @ (PromptKind::ReadEscape | PromptKind::WriteEscape)) => {
@@ -317,6 +364,9 @@ impl JanToolServer {
         }
         let ctx = self.tool_context();
         let (content, images) = execute_builtin(tool, args, &ctx).await;
+        if is_tor {
+            self.tor_tainted.note_output(&content);
+        }
         let blocks = images
             .unwrap_or_default()
             .iter()

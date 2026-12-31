@@ -19,6 +19,7 @@ import {
 import { Streamdown } from 'streamdown'
 import type { Components } from 'react-markdown'
 import { ExternalAnchor } from '@/components/ExternalAnchor'
+import { useRemoteImagesAllowed } from '@/lib/extensions/remoteImages'
 import { Shimmer } from './shimmer'
 
 type ReasoningContextValue = {
@@ -170,9 +171,21 @@ export type ReasoningContentProps = ComponentProps<
   children: string
 }
 
+/** An image in reasoning text, as its description where remote images are off
+ * (a conversation that used Tor): loading it would show its host the user's
+ * real IP. */
+function ReasoningImage({ src, alt, title }: ComponentProps<'img'>) {
+  const allowed = useRemoteImagesAllowed()
+  if (!allowed && !/^(data|blob):/i.test(typeof src === 'string' ? src : '')) {
+    return <span>{alt}</span>
+  }
+  return <img src={src} alt={alt} title={title} />
+}
+
 /** Reasoning is model output, so its links take the same path as the message
  * body's: a web or mail link opens outside the app, anything else is inert. */
-const REASONING_COMPONENTS: Components = {
+export const REASONING_COMPONENTS: Components = {
+  img: ReasoningImage,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   a: ({ node: _node, href, children, ...rest }) => (
     <ExternalAnchor {...rest} href={href}>

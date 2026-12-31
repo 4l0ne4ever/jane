@@ -17,14 +17,19 @@ import {
   monitorSpecFromArgs,
   type MonitorLane,
 } from '@/lib/coworkMonitor'
+import type { TorSeenUrls } from '@/lib/torSeenUrls'
 import type { PendingToolCall, ToolOutcome } from '@/lib/coworkRunner'
 import { WEB_TOOL_NAMES, executeWebTool } from '@/lib/webSearchTool'
+import { TOR_TOOL_NAMES, executeTorTool } from '@/lib/torSearchTool'
+import { useTorSearchConfig } from '@/hooks/useTorSearchConfig'
 import {
   EXECUTE_PLAN_LABEL,
   EXIT_PLAN_LABEL,
   KEEP_PLANNING_LABEL,
   PLAN_REVIEW_QUESTION_ID,
 } from '@/lib/coworkPrompt'
+
+const ALLOW_ONCE = 'Allow once'
 
 export type DispatchContext = {
   sessionId: string
@@ -35,6 +40,13 @@ export type DispatchContext = {
   /** Mirrors the advertised set. Refused when off, so a call to a tool that was
    * never advertised cannot reach the network the user switched off. */
   webSearch: boolean
+  /** Mirrors the advertised Tor set. */
+  torSearch?: boolean
+  /** Session-scoped Tor Taint Guard ref shared across parent and subagents. */
+  torTainted?: { current: boolean }
+  /** Addresses the session has seen over Tor or from the user, shared the same
+   * way: the only ones `tor_fetch` opens once tainted. */
+  torSeen?: TorSeenUrls
   /** Applies one `todo` operation and persists the result. */
   onTodo: (input: unknown) => Promise<ToolOutcome>
   /** Suspends until the user answers, or the run is aborted. */
@@ -44,6 +56,94 @@ export type DispatchContext = {
   /** The session's monitor lane; `null` for a subagent's dispatch, which
    * refuses the tool (a child has no turn of its own for a match to start). */
   monitors: MonitorLane | null
+}
+
+const MAX_TARGET = 2000
+
+/** What a guarded call would do, for the question: a yes to a bare tool name is
+ * a yes to anything. One line and bounded, since the model wrote it. */
+function taintedCallTarget(call: PendingToolCall): string {
+  const input =
+    call.input && typeof call.input === 'object'
+      ? (call.input as Record<string, unknown>)
+      : {}
+  // The one argument that says it all for a tool we know; everything for any
+  // other (a note, a skill, a file), where the rest is what would be kept.
+  const key = ['command', 'url', 'query'].find(
+    (k) => typeof input[k] === 'string' && input[k].trim() !== ''
+  )
+  const known =
+    call.toolName === 'shell' || leavesOverNormalNetwork(call.toolName)
+  const value =
+    known && key ? String(input[key]) : JSON.stringify(input)
+  if (value === '{}') return ''
+  const line = value
+    .replace(/\s+/g, ' ')
+    // Invisible and direction-changing characters, which would make it read as
+    // something else.
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .trim()
+  return line.length > MAX_TARGET
+    ? `${line.slice(0, MAX_TARGET)}… [${line.length - MAX_TARGET} more characters not shown]`
+    : line
+}
+
+/** Tools that reach the normal network, and so show the user's real IP.
+ * `screenshot` opens a page in a webview, which loads whatever it links. */
+const leavesOverNormalNetwork = (toolName: string): boolean =>
+  WEB_TOOL_NAMES.has(toolName) || toolName === 'screenshot'
+
+/** Whether Tor Taint Guard asks before this call, once the session is tainted. */
+function isGuardedWhenTainted(call: PendingToolCall): boolean {
+  return (
+    PLAN_DENIED_TOOLS.has(call.toolName) ||
+    // Over the normal network: an address a Tor page chose would see the
+    // user's real IP.
+    leavesOverNormalNetwork(call.toolName) ||
+    // A note outlives the session, and a page's instructions with it.
+    (call.toolName === 'memory' &&
+      !['view', 'search'].includes(memoryOp(call.input)))
+  )
+}
+
+/** Ask the user for explicit per-call approval when Tor Taint Guard is active. */
+async function confirmTaintedCall(
+  call: PendingToolCall,
+  ctx: DispatchContext
+): Promise<boolean> {
+  const target = taintedCallTarget(call)
+  const outcome = await ctx.onAsk(`tor-taint-${call.toolCallId}`, {
+    questions: [
+      {
+        id: 'tor_taint_confirm',
+        question:
+          `Tor Taint Guard: allow \`${call.toolName}\` after reading untrusted Tor content?` +
+          (leavesOverNormalNetwork(call.toolName)
+            ? ' It uses the normal network, so a site it loads sees your real IP.'
+            : '') +
+          (target ? `\n\n${target}` : ''),
+        options: [
+          { label: ALLOW_ONCE, description: `Run ${call.toolName} for this call only` },
+          { label: 'Deny', description: 'Block this call' },
+        ],
+      },
+    ],
+  })
+  if (outcome.isError) return false
+  // Only the option itself, picked: not the words turning up in a typed reply.
+  try {
+    const answers: unknown = JSON.parse(outcome.output)
+    return (
+      Array.isArray(answers) &&
+      answers.length === 1 &&
+      !answers[0]?.custom_input &&
+      Array.isArray(answers[0]?.selected) &&
+      answers[0].selected.length === 1 &&
+      answers[0].selected[0] === ALLOW_ONCE
+    )
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -199,13 +299,76 @@ export async function dispatchCoworkTool(
   try {
     if (toolName === TODO_TOOL_NAME) return await ctx.onTodo(call.input)
     if (toolName === ASK_TOOL_NAME) {
-      return await ctx.onAsk(call.toolCallId, call.input)
+      const answer = await ctx.onAsk(call.toolCallId, call.input)
+      if (!answer.isError) ctx.torSeen?.noteAskAnswer(answer.output)
+      return answer
     }
     if (toolName === TASK_TOOL_NAME) {
       return await ctx.onTask(call.toolCallId, call.input)
     }
     if (toolName === MONITOR_TOOL_NAME) {
+      const op =
+        call.input && typeof call.input === 'object'
+          ? (call.input as { op?: unknown }).op
+          : undefined
+      if (
+        op === 'start' &&
+        ctx.torTainted?.current &&
+        useTorSearchConfig.getState().taintGuard
+      ) {
+        const confirmed = await confirmTaintedCall(call, ctx)
+        if (!confirmed) {
+          return {
+            output: 'Tool execution denied by user (Tor Taint Guard).',
+            isError: true,
+          }
+        }
+      }
       return await runMonitorOp(call.input, ctx)
+    }
+
+    if (TOR_TOOL_NAMES.has(toolName)) {
+      if (!ctx.torSearch) {
+        return {
+          output:
+            `The \`${toolName}\` tool is off: Tor / Deep Web search is disabled in ` +
+            'Settings.',
+          isError: true,
+        }
+      }
+      // Recorded whatever the guard's setting: it also decides whether what is
+      // shown here may load images or open links (`isTorTainted`).
+      // The call itself is judged by what was read before it.
+      const tainted = ctx.torTainted?.current
+      if (ctx.torTainted) ctx.torTainted.current = true
+      const tor = await executeTorTool(toolName, call.input ?? {}, {
+        seen: ctx.torSeen,
+        tainted,
+      })
+      if (tor.error) return { output: tor.error, isError: true }
+      return {
+        output:
+          typeof tor.content === 'string'
+            ? tor.content
+            : JSON.stringify(tor.content ?? ''),
+      }
+    }
+
+    // Tor Taint Guard: once untrusted Tor data has entered this session, these
+    // need the user's yes for each call.
+    if (
+      ctx.torTainted?.current &&
+      useTorSearchConfig.getState().taintGuard &&
+      isGuardedWhenTainted(call) &&
+      !(WEB_TOOL_NAMES.has(toolName) && !ctx.webSearch)
+    ) {
+      const confirmed = await confirmTaintedCall(call, ctx)
+      if (!confirmed) {
+        return {
+          output: `The \`${toolName}\` tool was denied by user (Tor Taint Guard).`,
+          isError: true,
+        }
+      }
     }
 
     if (WEB_TOOL_NAMES.has(toolName)) {

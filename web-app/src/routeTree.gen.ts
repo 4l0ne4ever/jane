@@ -19,6 +19,7 @@ import { Route as HubIndexRouteImport } from './routes/hub/index'
 import { Route as CoworkIndexRouteImport } from './routes/cowork/index'
 import { Route as ThreadsThreadIdRouteImport } from './routes/threads/$threadId'
 import { Route as SettingsWebSearchRouteImport } from './routes/settings/web-search'
+import { Route as SettingsTorSearchRouteImport } from './routes/settings/tor-search'
 import { Route as SettingsShortcutsRouteImport } from './routes/settings/shortcuts'
 import { Route as SettingsPrivacyRouteImport } from './routes/settings/privacy'
 import { Route as SettingsMcpServersRouteImport } from './routes/settings/mcp-servers'
@@ -88,6 +89,11 @@ const ThreadsThreadIdRoute = ThreadsThreadIdRouteImport.update({
 const SettingsWebSearchRoute = SettingsWebSearchRouteImport.update({
   id: '/settings/web-search',
   path: '/settings/web-search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsTorSearchRoute = SettingsTorSearchRouteImport.update({
+  id: '/settings/tor-search',
+  path: '/settings/tor-search',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsShortcutsRoute = SettingsShortcutsRouteImport.update({
@@ -216,6 +222,7 @@ export interface FileRoutesByFullPath {
   '/settings/mcp-servers': typeof SettingsMcpServersRoute
   '/settings/privacy': typeof SettingsPrivacyRoute
   '/settings/shortcuts': typeof SettingsShortcutsRoute
+  '/settings/tor-search': typeof SettingsTorSearchRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
   '/threads/$threadId': typeof ThreadsThreadIdRoute
   '/cowork/': typeof CoworkIndexRoute
@@ -248,6 +255,7 @@ export interface FileRoutesByTo {
   '/settings/mcp-servers': typeof SettingsMcpServersRoute
   '/settings/privacy': typeof SettingsPrivacyRoute
   '/settings/shortcuts': typeof SettingsShortcutsRoute
+  '/settings/tor-search': typeof SettingsTorSearchRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
   '/threads/$threadId': typeof ThreadsThreadIdRoute
   '/cowork': typeof CoworkIndexRoute
@@ -281,6 +289,7 @@ export interface FileRoutesById {
   '/settings/mcp-servers': typeof SettingsMcpServersRoute
   '/settings/privacy': typeof SettingsPrivacyRoute
   '/settings/shortcuts': typeof SettingsShortcutsRoute
+  '/settings/tor-search': typeof SettingsTorSearchRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
   '/threads/$threadId': typeof ThreadsThreadIdRoute
   '/cowork/': typeof CoworkIndexRoute
@@ -315,6 +324,7 @@ export interface FileRouteTypes {
     | '/settings/mcp-servers'
     | '/settings/privacy'
     | '/settings/shortcuts'
+    | '/settings/tor-search'
     | '/settings/web-search'
     | '/threads/$threadId'
     | '/cowork/'
@@ -347,6 +357,7 @@ export interface FileRouteTypes {
     | '/settings/mcp-servers'
     | '/settings/privacy'
     | '/settings/shortcuts'
+    | '/settings/tor-search'
     | '/settings/web-search'
     | '/threads/$threadId'
     | '/cowork'
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/settings/mcp-servers'
     | '/settings/privacy'
     | '/settings/shortcuts'
+    | '/settings/tor-search'
     | '/settings/web-search'
     | '/threads/$threadId'
     | '/cowork/'
@@ -412,6 +424,7 @@ export interface RootRouteChildren {
   SettingsMcpServersRoute: typeof SettingsMcpServersRoute
   SettingsPrivacyRoute: typeof SettingsPrivacyRoute
   SettingsShortcutsRoute: typeof SettingsShortcutsRoute
+  SettingsTorSearchRoute: typeof SettingsTorSearchRoute
   SettingsWebSearchRoute: typeof SettingsWebSearchRoute
   ThreadsThreadIdRoute: typeof ThreadsThreadIdRoute
   CoworkIndexRoute: typeof CoworkIndexRoute
@@ -492,6 +505,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/web-search'
       fullPath: '/settings/web-search'
       preLoaderRoute: typeof SettingsWebSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/tor-search': {
+      id: '/settings/tor-search'
+      path: '/settings/tor-search'
+      fullPath: '/settings/tor-search'
+      preLoaderRoute: typeof SettingsTorSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/shortcuts': {
@@ -660,6 +680,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsMcpServersRoute: SettingsMcpServersRoute,
   SettingsPrivacyRoute: SettingsPrivacyRoute,
   SettingsShortcutsRoute: SettingsShortcutsRoute,
+  SettingsTorSearchRoute: SettingsTorSearchRoute,
   SettingsWebSearchRoute: SettingsWebSearchRoute,
   ThreadsThreadIdRoute: ThreadsThreadIdRoute,
   CoworkIndexRoute: CoworkIndexRoute,

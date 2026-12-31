@@ -33,6 +33,7 @@ vi.mock('@/lib/agentTools', () => ({
   executeAgentTool: vi.fn(),
 }))
 vi.mock('@/lib/webSearchTool', () => ({
+  WEB_TOOL_NAMES: new Set(['web_search', 'web_fetch']),
   webToolRoute: vi.fn(),
   executeWebTool: vi.fn(),
 }))

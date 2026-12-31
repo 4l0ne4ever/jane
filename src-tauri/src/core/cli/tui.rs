@@ -6540,6 +6540,11 @@ impl App {
     /// the saved thread so the next message starts a fresh one. Backs `/clear` and
     /// `/new`; the model/MCP setup and picker state are untouched.
     fn reset_session(&mut self) {
+        // A new conversation has read no Tor data yet. A resumed thread that
+        // did is tainted again from its history when its next turn starts.
+        if let Some(taint) = self.args.as_ref().and_then(|a| a.tor_taint.as_ref()) {
+            taint.clear();
+        }
         self.end_session_work();
         self.history.clear();
         self.thread_id = None;
@@ -12113,6 +12118,22 @@ fn tool_activity(name: &str, args: &serde_json::Value) -> String {
                 format!("Fetching {u}")
             }
         }
+        "tor_search" => {
+            let q = s("query");
+            if q.is_empty() {
+                "Searching Tor".to_string()
+            } else {
+                format!("Searching Tor for {q}")
+            }
+        }
+        "tor_fetch" => {
+            let u = s("url");
+            if u.is_empty() {
+                "Fetching over Tor".to_string()
+            } else {
+                format!("Fetching {u} over Tor")
+            }
+        }
         "ask" => "Asking a question".to_string(),
         "todo" => format!("{} {}", todo_op_verb(args, false), todo_target_label(args)),
         "monitor" => monitor_activity(args, false),
@@ -12245,6 +12266,22 @@ fn tool_finished(name: &str, args: &serde_json::Value) -> String {
                 "Fetched a page".to_string()
             } else {
                 format!("Fetched {u}")
+            }
+        }
+        "tor_search" => {
+            let q = s("query");
+            if q.is_empty() {
+                "Searched Tor".to_string()
+            } else {
+                format!("Searched Tor for {q}")
+            }
+        }
+        "tor_fetch" => {
+            let u = s("url");
+            if u.is_empty() {
+                "Fetched over Tor".to_string()
+            } else {
+                format!("Fetched {u} over Tor")
             }
         }
         "ask" => "Asked a question".to_string(),
@@ -37537,6 +37574,7 @@ fn a() {}
             session_start: None,
             memory_change_budget: None,
             child_scope: None,
+            tor_taint: None,
         })
     }
 
@@ -54765,6 +54803,27 @@ fn a() {}
         *app.shell_cwd.lock().unwrap() = Some(std::path::PathBuf::from("/somewhere"));
         app.reset_session();
         assert_eq!(*app.shell_cwd.lock().unwrap(), None);
+        let _ = std::fs::remove_dir_all(&app.agent_dir);
+    }
+
+    /// A new conversation starts with Tor Taint Guard's flag clear, whoever
+    /// set it; the flag object stays the session's (children still share it).
+    #[test]
+    fn reset_session_clears_the_tor_taint() {
+        let mut app = test_app();
+        let flag = std::sync::Arc::new(tauri_plugin_torsearch::TorSession::default());
+        flag.taint();
+        flag.note_typed("http://a.example/x");
+        let base = test_args(&app, std::collections::HashMap::new());
+        app.args = Some(std::sync::Arc::new(super::OrchestrationArgs {
+            tor_taint: Some(flag.clone()),
+            ..(*base).clone()
+        }));
+        app.reset_session();
+        assert!(!flag.is_tainted());
+        assert!(flag.admit_fetch("http://a.example/x", true).is_err(), "seen addresses go too");
+        let kept = app.args.as_ref().unwrap().tor_taint.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(kept, &flag));
         let _ = std::fs::remove_dir_all(&app.agent_dir);
     }
 

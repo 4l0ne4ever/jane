@@ -19,6 +19,8 @@ import { getServiceHub, useServiceHub } from '@/hooks/useServiceHub'
 import { useTranslation } from '@/i18n/react-i18next-compat'
 import { cn } from '@/lib/utils'
 import { buildSrcDoc } from '@/lib/htmlSandbox'
+import { TorPreviewGate } from '@/components/TorPreviewGate'
+import { withTorSensitive } from '@/lib/torPrivacy'
 import { previewShimError } from '@/lib/previewShim'
 import {
   artifactOpener,
@@ -53,6 +55,8 @@ type Props = {
    * attached, the writable project folder. The path must resolve inside one. */
   roots: Array<string | null>
   path: string
+  /** The session used the Tor tools (see MessageItem.torSensitive). */
+  torSensitive?: boolean
   onClose: () => void
 }
 
@@ -64,14 +68,22 @@ type Props = {
  * footer, which is right for a model and wrong for a preview, and it hands back
  * a description of an image rather than its bytes.
  */
-export function CoworkPreviewPanel({ roots, path, onClose }: Props) {
+export function CoworkPreviewPanel({
+  roots,
+  path,
+  torSensitive = false,
+  onClose,
+}: Props) {
   const { t } = useTranslation()
   const serviceHub = useServiceHub()
   const [state, setState] = useState<PreviewState>({ status: 'idle' })
   // Bumped by Reload. Content is never swapped underneath the user: they may be
   // mid-interaction in a document or a running page.
   const [nonce, setNonce] = useState(0)
-  const [allowNetwork, setAllowNetwork] = useState(false)
+  const [networkOn, setAllowNetwork] = useState(false)
+  // Never for a page made in a session that used Tor: it would load over the
+  // normal network.
+  const allowNetwork = networkOn && !torSensitive
   // Off by default: the srcdoc sandbox is the safe path. On, the page is served
   // from `preview://` with an origin of its own (see previewProtocol.ts).
   const [unsandboxed, setUnsandboxed] = useState(false)
@@ -191,6 +203,7 @@ export function CoworkPreviewPanel({ roots, path, onClose }: Props) {
                 <DropdownMenuCheckboxItem
                   indicatorAlign="right"
                   checked={allowNetwork}
+                  disabled={torSensitive}
                   onCheckedChange={setAllowNetwork}
                 >
                   <Globe className="size-4 text-muted-foreground" />
@@ -227,11 +240,16 @@ export function CoworkPreviewPanel({ roots, path, onClose }: Props) {
         </>
       }
     >
-      <PreviewBody
-        state={state}
-        allowNetwork={allowNetwork}
-        liveUrl={live && abs ? previewUrl(abs) : null}
-      />
+      {withTorSensitive(
+        torSensitive,
+        <PreviewBody
+          key={torSensitive ? path : undefined}
+          state={state}
+          allowNetwork={allowNetwork}
+          liveUrl={live && abs ? previewUrl(abs) : null}
+          torSensitive={torSensitive}
+        />
+      )}
     </CoworkSidePanel>
   )
 }
@@ -336,7 +354,9 @@ function PreviewBody({
   state,
   allowNetwork,
   liveUrl,
+  torSensitive,
 }: {
+  torSensitive: boolean
   state: PreviewState
   allowNetwork: boolean
   /** Set when the page is served unsandboxed from `preview://`. */
@@ -363,12 +383,17 @@ function PreviewBody({
     case 'html':
     case 'svg':
       return (
-        <HtmlFrame state={state} allowNetwork={allowNetwork} liveUrl={liveUrl} />
+        <TorPreviewGate>
+          <HtmlFrame state={state} allowNetwork={allowNetwork} liveUrl={liveUrl} />
+        </TorPreviewGate>
       )
     case 'markdown':
       return (
         <div className="h-full overflow-auto px-4 py-3">
-          <RenderMarkdown content={state.content ?? ''} />
+          <RenderMarkdown
+            content={state.content ?? ''}
+            noRemoteImages={torSensitive}
+          />
         </div>
       )
     case 'text':

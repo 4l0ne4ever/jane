@@ -1,5 +1,7 @@
 import { forwardRef, type AnchorHTMLAttributes } from 'react'
-import { externalHref, openExternalUrl } from '@/lib/externalLink'
+import { externalHref, isOnionUrl, openExternalUrl } from '@/lib/externalLink'
+import { useTorSensitive } from '@/lib/torPrivacy'
+import { cn } from '@/lib/utils'
 
 export type ExternalAnchorProps = Omit<
   AnchorHTMLAttributes<HTMLAnchorElement>,
@@ -22,9 +24,41 @@ export const ExternalAnchor = forwardRef<
     target?: string
   }
   const external = externalHref(href)
+  const torSensitive = useTorSensitive()
   if (!external) {
     return (
       <a ref={ref} {...rest}>
+        {children}
+      </a>
+    )
+  }
+  // Copied, never opened, so it carries no `href`: with one, a middle click,
+  // the context menu's "Open link" or a drag goes around the click handler to
+  // the normal browser, and a webview may look the host up in DNS before
+  // anything is clicked.
+  if (torSensitive || isOnionUrl(external)) {
+    return (
+      <a
+        ref={ref}
+        {...rest}
+        role="link"
+        tabIndex={0}
+        title={rest.title ?? external}
+        data-tor-link={external}
+        className={cn('cursor-pointer underline', rest.className)}
+        onClick={(e) => {
+          onClick?.(e)
+          if (e.defaultPrevented) return
+          e.preventDefault()
+          openExternalUrl(external, { torSensitive })
+        }}
+        onKeyDown={(e) => {
+          rest.onKeyDown?.(e)
+          if (e.key !== 'Enter' || e.defaultPrevented) return
+          e.preventDefault()
+          openExternalUrl(external, { torSensitive })
+        }}
+      >
         {children}
       </a>
     )
@@ -43,7 +77,7 @@ export const ExternalAnchor = forwardRef<
         onClick?.(e)
         if (e.defaultPrevented) return
         e.preventDefault()
-        openExternalUrl(external)
+        openExternalUrl(external, { torSensitive })
       }}
     >
       {children}

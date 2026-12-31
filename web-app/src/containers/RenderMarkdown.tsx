@@ -28,7 +28,8 @@ import { MermaidError } from '@/components/MermaidError'
 import { CitationLink } from '@/components/CitationLink'
 import { WebCitationChip } from '@/components/WebCitationChip'
 import { MarkdownTable } from '@/components/MarkdownTable'
-import { externalHref, openExternalUrl } from '@/lib/externalLink'
+import { externalHref } from '@/lib/externalLink'
+import { ExternalAnchor } from '@/components/ExternalAnchor'
 import { citationUrlKey } from '@/lib/citation-parser'
 import {
   useRemoteImagesAllowed,
@@ -376,18 +377,9 @@ function RenderMarkdownComponent({
       const external = externalHref(href)
       if (external) {
         return (
-          <a
-            {...rest}
-            href={external}
-            // No target="_blank": see ExternalAnchor for why.
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              e.preventDefault()
-              openExternalUrl(external)
-            }}
-          >
+          <ExternalAnchor {...rest} href={external}>
             {children}
-          </a>
+          </ExternalAnchor>
         )
       }
       return <>{children}</>

@@ -119,7 +119,14 @@ import {
   type ApprovalOptions,
 } from '@/hooks/useToolApprovalRequests'
 import { useToolCallRuntime } from '@/hooks/useToolCallRuntime'
-import { webToolRoute, executeWebTool } from '@/lib/webSearchTool'
+import { webToolRoute, executeWebTool, WEB_TOOL_NAMES } from '@/lib/webSearchTool'
+import {
+  torToolRoute,
+  executeTorTool,
+  historyHasTorToolCall,
+  torSeenUrls,
+} from '@/lib/torSearchTool'
+import { useTorSearchConfig } from '@/hooks/useTorSearchConfig'
 import { useWebSearchConfig } from '@/hooks/useWebSearchConfig'
 import { CHAT_AGENT_TOOL_NAMES, executeAgentTool } from '@/lib/agentTools'
 import {
@@ -426,6 +433,40 @@ function webRoute(toolName: string): 'builtin' | 'disabled' | 'other' {
   )
 }
 
+function torRoute(toolName: string): 'builtin' | 'disabled' | 'other' {
+  return torToolRoute(
+    toolName,
+    useTorSearchConfig.getState().enabled,
+    useAppState.getState().mcpToolNames
+  )
+}
+
+const TOR_DISABLED_TOOL_ERROR =
+  'Tor / Deep Web search is disabled in Settings -> Tor / Deep Web.'
+const torTaintedThreads = new Set<string>()
+// Tools that ask on every call once a thread holds Tor content: the ones that
+// change things, and the web tools, which leave over the normal network and
+// would show an address a Tor page chose the user's real IP.
+const TOR_TAINT_ASK_TOOLS = new Set([
+  'shell',
+  'write',
+  'edit',
+  'skill_write',
+  'memory',
+  ...WEB_TOOL_NAMES,
+])
+
+function isThreadTorTainted(threadId: string): boolean {
+  if (!useTorSearchConfig.getState().taintGuard) return false
+  if (torTaintedThreads.has(threadId)) return true
+  const msgs = useMessages.getState().messages[threadId]
+  if (Array.isArray(msgs) && historyHasTorToolCall(msgs)) {
+    torTaintedThreads.add(threadId)
+    return true
+  }
+  return false
+}
+
 // Internal tools never prompt: RAG and the native web tools are Jan's own, and
 // the built-in tools are gated in Rust (execute_tool refuses anything needing
 // approval), so only workspace-confined calls ever reach here. Two exceptions
@@ -434,9 +475,14 @@ function webRoute(toolName: string): 'builtin' | 'disabled' | 'other' {
 // grants leave out. And with a folder attached, every call that can change it
 // (write, edit, shell): the folder is the user's own files, not a scratch space.
 function isAutoAllowedTool(toolName: string, threadId: string): boolean {
+  const tainted = isThreadTorTainted(threadId)
+  if (tainted && TOR_TAINT_ASK_TOOLS.has(toolName)) {
+    return false
+  }
   return (
     useAppState.getState().ragToolNames.has(toolName) ||
     (webRoute(toolName) === 'builtin' && !turnOnExtensionProvider(threadId)) ||
+    (torRoute(toolName) === 'builtin' && !turnOnExtensionProvider(threadId)) ||
     (chatAgentRoute(toolName, threadId) === 'builtin' &&
       !chatToolNeedsApproval(toolName, threadId))
   )
@@ -451,6 +497,9 @@ function approvalOptions(
   toolName: string,
   origin: ToolOrigin['origin']
 ): ApprovalOptions {
+  if (isThreadTorTainted(threadId)) {
+    return { strict: true, origin }
+  }
   if (chatAgentRoute(toolName, threadId) === 'builtin') {
     return { strict: true, origin: 'builtin' }
   }
@@ -1061,6 +1110,16 @@ function ThreadDetail() {
               continue
             }
 
+            if (torRoute(toolName) === 'disabled') {
+              record({
+                state: 'output-error',
+                tool: toolCall.toolName,
+                toolCallId: toolCall.toolCallId,
+                errorText: TOR_DISABLED_TOOL_ERROR,
+              })
+              continue
+            }
+
             const disabledError = disabledChatAgentToolError(toolName, threadId)
             if (disabledError) {
               record({
@@ -1142,6 +1201,16 @@ function ThreadDetail() {
                 if (webRoute(toolName) === 'builtin') {
                   return await executeWebTool(toolName, toolCall.input, {
                     maxOutputChars,
+                  })
+                } else if (torRoute(toolName) === 'builtin') {
+                  torTaintedThreads.add(threadId)
+                  const seen = torSeenUrls(`chat:${threadId}`)
+                  seen.noteHistory(
+                    useMessages.getState().messages[threadId] ?? []
+                  )
+                  return await executeTorTool(toolName, toolCall.input, {
+                    maxOutputChars,
+                    seen,
                   })
                 } else if (chatAgentRoute(toolName, threadId) === 'builtin') {
                   // Chat's shell runs with the sandbox network closed: the
@@ -1412,6 +1481,15 @@ function ThreadDetail() {
   // streamed token.
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
+
+  // Once a Tor tool has run here, nothing in the thread may make this computer
+  // contact an address over the normal network (see MessageItem.torSensitive).
+  const threadUsedTor = useMemo(
+    // The set too: deleting the message that made the call does not take back
+    // what later answers repeat from it.
+    () => torTaintedThreads.has(threadId) || historyHasTorToolCall(chatMessages),
+    [threadId, chatMessages]
+  )
 
   // Stop ends the whole turn, not just the stream: it aborts the tool loop,
   // drops the approval prompts, and settles whatever tool call never got to
@@ -2653,6 +2731,7 @@ function ThreadDetail() {
                     isAnimating={!pendingContinueMessage}
                     hideActions={!!pendingContinueMessage}
                     threadId={threadId}
+                    torSensitive={threadUsedTor}
                   />
                 )
               })}
@@ -2672,6 +2751,7 @@ function ThreadDetail() {
                   onDelete={handleDeleteMessage}
                   hideActions
                   isAnimating={false}
+                  torSensitive={threadUsedTor}
                 />
               )}
               {processingEmbeddings && (

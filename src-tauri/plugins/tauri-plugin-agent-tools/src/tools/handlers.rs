@@ -267,6 +267,9 @@ async fn execute_text(
         // Native web tools: compiled into the agent core, not an MCP server.
         "web_search" => crate::tools::web::web_search(args, ctx.web_search).await,
         "web_fetch" => crate::tools::web::web_fetch(args, ctx.web_search).await,
+        // Native Tor / Deep Web tools: fail-closed SOCKS5h over Tor.
+        "tor_search" => crate::tools::tor::tor_search(args, ctx.tor_search).await,
+        "tor_fetch" => crate::tools::tor::tor_fetch(args, ctx.tor_search).await,
         other => format!("ERROR: unknown built-in tool '{other}'"),
     }
 }

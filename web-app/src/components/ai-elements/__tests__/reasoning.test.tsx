@@ -10,6 +10,8 @@ import {
   useReasoning,
 } from '../reasoning'
 
+import { RemoteImagesContext } from '@/lib/extensions/remoteImages'
+
 const streamdown = vi.hoisted(() => ({
   components: undefined as
     | Record<string, (props: Record<string, unknown>) => ReactNode>
@@ -48,6 +50,21 @@ describe('Reasoning', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('loads no remote image where remote images are off', () => {
+    render(<Reasoning><ReasoningContent>x</ReasoningContent></Reasoning>)
+    const Img = streamdown.components!.img
+    const src = 'https://attacker.example/p.png'
+    const off = render(
+      <RemoteImagesContext.Provider value={false}>
+        <Img src={src} alt="pixel" />
+      </RemoteImagesContext.Provider>
+    )
+    expect(off.container.querySelector('img')).toBeNull()
+    expect(off.container.textContent).toBe('pixel')
+    const on = render(<Img src={src} alt="pixel" />)
+    expect(on.container.querySelector('img')).toHaveAttribute('src', src)
   })
 
   it('renders children inside a Collapsible and defaults to open', () => {
@@ -234,7 +251,7 @@ describe('ReasoningContent links', () => {
     expect(link).not.toHaveAttribute('target')
     act(() => link.click())
     expect(openExternalUrl).toHaveBeenCalledTimes(1)
-    expect(openExternalUrl).toHaveBeenCalledWith('https://jan.ai/docs')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://jan.ai/docs', { torSensitive: false })
   })
 
   it('renders any other link as inert text', () => {

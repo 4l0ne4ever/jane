@@ -53,6 +53,8 @@ jobs:
         run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-hardware/Cargo.toml
       - name: Test tauri-plugin-vector-db
         run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-vector-db/Cargo.toml
+      - name: Test tauri-plugin-torsearch
+        run: cargo test --manifest-path src-tauri/plugins/tauri-plugin-torsearch/Cargo.toml
 
   # The app crate itself: local tools (install/start/stop engines), the Local
   # API Server (LAN + API key), downloads, the agent loop. The plugin-only job

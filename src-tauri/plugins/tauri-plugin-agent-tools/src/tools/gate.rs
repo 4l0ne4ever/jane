@@ -21,6 +21,10 @@ pub enum PromptKind {
     /// exists.
     WriteEscape,
     Exec,
+    /// A request over the normal network (`web_search`, `web_fetch`) from a
+    /// session that has read Tor content: it shows whoever runs the address
+    /// the user's own IP. Asked about per call, never covered by a grant.
+    ClearNet,
     /// A shell command asking to run outside the OS sandbox (`escalate: true`).
     /// Never covered by a grant, an allow rule or auto-approval: it is the one
     /// prompt that widens the sandbox itself, so it always needs a fresh
@@ -76,7 +80,7 @@ impl SessionGrants {
             PromptKind::WriteEscape => self.write_escape,
             // Exec coverage is command-specific; use `covers_command`.
             PromptKind::Exec => false,
-            PromptKind::Escalate => false,
+            PromptKind::Escalate | PromptKind::ClearNet => false,
         }
     }
 
@@ -100,7 +104,7 @@ impl SessionGrants {
             // No-op: exec is granted per command via `grant_command`.
             PromptKind::Exec => {}
             // No-op: an escalation is answered once, never remembered.
-            PromptKind::Escalate => {}
+            PromptKind::Escalate | PromptKind::ClearNet => {}
         }
     }
 
@@ -208,6 +212,25 @@ pub fn resolve_decision_with_cwd(
     shell_cwd: Option<&Path>,
     perms: &ToolPermissions,
     grants: &SessionGrants,
+) -> Decision {
+    resolve_decision_with_cwd_and_taint(tool, args, ctx, shell_cwd, perms, grants, false)
+}
+
+/// [`resolve_decision_with_cwd`] with Tor Taint Guard awareness.
+///
+/// When `tor_tainted` is true (a session has already called `tor_search` or
+/// `tor_fetch` and the user's Tor Taint Guard is enabled), every mutating or
+/// executing tool (`Write` / `Exec`, including `skill_write`) escalates to an
+/// explicit `Prompt`, bypassing `perms.is_allowed`, workspace auto-allow, and
+/// prior `SessionGrants`. Hard denies and escalation prompts still apply first.
+pub fn resolve_decision_with_cwd_and_taint(
+    tool: &BuiltinTool,
+    args: &serde_json::Value,
+    ctx: &GateContext,
+    shell_cwd: Option<&Path>,
+    perms: &ToolPermissions,
+    grants: &SessionGrants,
+    tor_tainted: bool,
 ) -> Decision {
     if perms.is_denied(tool.name) {
         return Decision::HardDeny(DenyReason::Policy);
@@ -345,6 +368,45 @@ pub fn resolve_decision_with_cwd(
     // the tool running confined, which is not what is being asked.
     if requests_escalation(tool, args) {
         return Decision::Prompt(PromptKind::Escalate);
+    }
+    // Tor Taint Guard: once untrusted Tor data has entered this session, every
+    // Write/Exec tool (including `skill_write`) requires explicit per-call user
+    // confirmation, overriding static allow rules, workspace auto-allow, and
+    // prior session grants. So does a `memory` change, which would carry a
+    // page's instructions into later sessions, and a web tool: it leaves over
+    // the normal network, so a page that talks the model into fetching an
+    // address of its choosing would learn the user's real IP. `screenshot` is
+    // one of them: it opens a page in a webview that loads what the page links.
+    // Reads and the
+    // Tor tools themselves remain unaffected.
+    if tor_tainted && matches!(tool.name, "web_search" | "web_fetch" | "screenshot") {
+        return Decision::Prompt(PromptKind::ClearNet);
+    }
+    if tor_tainted
+        && tool.name == crate::tools::MEMORY_TOOL
+        && !matches!(args.get("op").and_then(|v| v.as_str()), Some("view" | "search"))
+    {
+        return Decision::Prompt(PromptKind::Write);
+    }
+    if tor_tainted && matches!(tool.capability, Capability::Write | Capability::Exec) {
+        return match tool.capability {
+            Capability::Exec => Decision::Prompt(PromptKind::Exec),
+            Capability::Write => {
+                if crate::tools::is_workspace_tool(tool.name) {
+                    Decision::Prompt(PromptKind::Write)
+                } else {
+                    let Some(escapes) = escapes_any(tool, args, ctx, ctx.write_roots, &meter) else {
+                        return Decision::HardDeny(DenyReason::TooComplex);
+                    };
+                    if escapes {
+                        Decision::Prompt(PromptKind::WriteEscape)
+                    } else {
+                        Decision::Prompt(PromptKind::Write)
+                    }
+                }
+            }
+            _ => unreachable!(),
+        };
     }
     if perms.is_allowed(tool.name) {
         return Decision::Allow;
@@ -1997,5 +2059,129 @@ mod tests {
         // Confined, the sandbox masks the home wherever the shell stands.
         assert_eq!(gate(false), Decision::Prompt(PromptKind::Exec));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn tor_taint_guard_forces_prompts_for_mutating_and_exec_tools_even_when_granted() {
+        let root = std::fs::canonicalize(unique_root()).unwrap();
+        let ctx = GateContext {
+            project_root: &root,
+            scratch: None,
+            read_roots: &[],
+            write_roots: &[],
+            hidden_root: None,
+        };
+        let perms = ToolPermissions::allow_all();
+        let mut grants = SessionGrants::default();
+        grants.grant(PromptKind::Write);
+        grants.grant_command("git");
+
+        // Untainted: granted/allowed tools pass silently.
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup("write").unwrap(),
+                &json!({"path": "a.txt", "content": "hi"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                false,
+            ),
+            Decision::Allow
+        );
+
+        // Tainted: write, edit, skill_write, and shell ALL prompt despite allow_all & grants.
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup("write").unwrap(),
+                &json!({"path": "a.txt", "content": "hi"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                true,
+            ),
+            Decision::Prompt(PromptKind::Write)
+        );
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup("skill_write").unwrap(),
+                &json!({"name": "s", "content": "c"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                true,
+            ),
+            Decision::Prompt(PromptKind::Write)
+        );
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup(crate::tools::SHELL_TOOL).unwrap(),
+                &json!({"command": "git status"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                true,
+            ),
+            Decision::Prompt(PromptKind::Exec)
+        );
+        // Read & Net tools remain allowed when tainted.
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup("read").unwrap(),
+                &json!({"path": "a.txt"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                true,
+            ),
+            Decision::Allow
+        );
+        assert_eq!(
+            resolve_decision_with_cwd_and_taint(
+                lookup("tor_search").unwrap(),
+                &json!({"query": "test"}),
+                &ctx,
+                None,
+                &perms,
+                &grants,
+                true,
+            ),
+            Decision::Allow
+        );
+        // The web tools would show an address a page chose the user's IP, and a
+        // memory change would outlive the session: both ask, even when an
+        // allow rule names them.
+        let allowed = ToolPermissions::new(Default::default(), &["web_fetch".into(), "memory".into()], &[], &[]);
+        for perms in [&perms, &allowed] {
+            let decide = |name: &str, args: serde_json::Value, tainted: bool| {
+                resolve_decision_with_cwd_and_taint(
+                    lookup(name).unwrap(), &args, &ctx, None, perms, &grants, tainted,
+                )
+            };
+            for (name, args, want) in [
+                ("web_fetch", json!({"url": "https://a.example/"}), PromptKind::ClearNet),
+                ("web_search", json!({"query": "x"}), PromptKind::ClearNet),
+                ("memory", json!({"op": "write", "name": "n"}), PromptKind::Write),
+                ("memory", json!({"op": "delete", "name": "n"}), PromptKind::Write),
+                ("memory", json!({}), PromptKind::Write),
+            ] {
+                assert_eq!(decide(name, args.clone(), true), Decision::Prompt(want), "{name} {args}");
+                assert_eq!(decide(name, args.clone(), false), Decision::Allow, "{name} {args}");
+            }
+            // Opens a page in a webview, which loads what the page links.
+            #[cfg(feature = "tauri")]
+            {
+                let page = json!({"path": "a.html"});
+                assert_eq!(decide("screenshot", page.clone(), true), Decision::Prompt(PromptKind::ClearNet));
+                assert_eq!(decide("screenshot", page, false), Decision::Allow);
+            }
+            assert_eq!(decide("memory", json!({"op": "view"}), true), Decision::Allow);
+            assert_eq!(decide("memory", json!({"op": "search"}), true), Decision::Allow);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

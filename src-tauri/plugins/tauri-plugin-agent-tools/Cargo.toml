@@ -72,6 +72,7 @@ tauri-plugin-opener = { version = "2.2.7", optional = true }
 # `provider` only; `default-features = false` keeps `tauri` out of the graph so
 # the headless CLI can use the web tools.
 tauri-plugin-websearch = { path = "../tauri-plugin-websearch", default-features = false }
+tauri-plugin-torsearch = { path = "../tauri-plugin-torsearch", default-features = false }
 
 [build-dependencies]
 tauri-plugin = { version = "2.3.1", features = ["build"], optional = true }

@@ -499,3 +499,105 @@ async fn served_skill_tools_reach_user_and_plugin_skills() {
     let _ = std::fs::remove_dir_all(user_dir.join("mcp394-written"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn tor_on(guard: bool) -> tauri_plugin_torsearch::adapters::TorSearchConfig {
+    tauri_plugin_torsearch::adapters::TorSearchConfig {
+        enabled: true,
+        // Nothing listens on port 1: a call that reached the network fails.
+        socks_proxy: Some("socks5h://127.0.0.1:1".into()),
+        taint_guard: guard,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn tor_tools_are_served_only_once_switched_on() {
+    let root = PathBuf::from(".");
+    let names = tool_names(&JanToolServer::new(options(&root)));
+    assert!(!names.iter().any(|n| n == "tor_search" || n == "tor_fetch"), "{names:?}");
+
+    let mut off = options(&root);
+    off.tor_search = Some(tauri_plugin_torsearch::adapters::TorSearchConfig::default());
+    let names = tool_names(&JanToolServer::new(off));
+    assert!(!names.iter().any(|n| n == "tor_search" || n == "tor_fetch"), "{names:?}");
+
+    let mut on = options(&root);
+    on.tor_search = Some(tor_on(true));
+    let names = tool_names(&JanToolServer::new(on));
+    assert!(names.iter().any(|n| n == "tor_search"), "{names:?}");
+    assert!(names.iter().any(|n| n == "tor_fetch"), "{names:?}");
+}
+
+#[tokio::test]
+async fn a_tor_tool_called_while_off_is_refused_before_any_network() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = JanToolServer::new(options(dir.path()));
+    let (content, _) = server
+        .dispatch("tor_search", &serde_json::json!({ "query": "forum" }))
+        .await;
+    assert_eq!(
+        content,
+        format!("ERROR: {}", tauri_plugin_torsearch::adapters::TOR_TOOLS_OFF)
+    );
+}
+
+#[tokio::test]
+async fn after_a_tor_call_served_writes_are_refused_by_the_taint_guard() {
+    for guard in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut opts = options(dir.path());
+        opts.served.allow_write = true;
+        opts.tor_search = Some(tor_on(guard));
+        let server = JanToolServer::new(opts);
+
+        let write = serde_json::json!({ "path": "before.txt", "content": "hi" });
+        let (content, _) = server.dispatch("write", &write).await;
+        assert!(!content.starts_with("ERROR"), "untainted write: {content}");
+
+        let (content, _) = server
+            .dispatch(
+                "tor_fetch",
+                &serde_json::json!({ "url": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion/" }),
+            )
+            .await;
+        assert!(content.starts_with("ERROR"), "{content}");
+
+        let write = serde_json::json!({ "path": "after.txt", "content": "hi" });
+        let (content, _) = server.dispatch("write", &write).await;
+        if guard {
+            assert!(content.contains("Tor Taint Guard"), "{content}");
+            assert!(!dir.path().join("after.txt").exists());
+        } else {
+            assert!(!content.starts_with("ERROR"), "guard off: {content}");
+            assert!(dir.path().join("after.txt").exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn once_tainted_a_served_tor_fetch_opens_only_addresses_it_returned() {
+    for guard in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut opts = options(dir.path());
+        opts.tor_search = Some(tor_on(guard));
+        let server = JanToolServer::new(opts);
+        let site = format!("http://{}.onion", "a".repeat(56));
+        let fetch = |path: &str| serde_json::json!({ "url": format!("{site}{path}") });
+        let refusal = tauri_plugin_torsearch::seen::UNSEEN_URL;
+
+        let (first, _) = server.dispatch("tor_fetch", &fetch("/a")).await;
+        assert!(!first.contains(refusal), "nothing read yet: {first}");
+        let (retry, _) = server.dispatch("tor_fetch", &fetch("/a")).await;
+        assert!(!retry.contains(refusal), "{retry}");
+        let (built, _) = server.dispatch("tor_fetch", &fetch("/a?d=c2VjcmV0")).await;
+        assert_eq!(built.contains(refusal), guard, "{built}");
+
+        server.tor_tainted.note_output(&tauri_plugin_torsearch::wrap_untrusted_tor_output(
+            &format!("{site}/a"),
+            "[1]: /b",
+            "1",
+        ));
+        let (linked, _) = server.dispatch("tor_fetch", &fetch("/b")).await;
+        assert!(!linked.contains(refusal), "{linked}");
+    }
+}

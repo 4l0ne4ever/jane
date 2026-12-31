@@ -516,6 +516,26 @@ vi.mock('@/lib/webSearchTool', async (importOriginal) => ({
   executeWebTool: webTool.executeWebTool,
 }))
 
+// The Tor plugin's commands: a test sees what would reach the network.
+const torPlugin = vi.hoisted(() => ({ torSearch: vi.fn(), torFetch: vi.fn() }))
+vi.mock('@janhq/tauri-plugin-torsearch-api', () => torPlugin)
+const torConfig = vi.hoisted(() => ({
+  enabled: false,
+  taintGuard: true,
+  provider: 'auto',
+  socksProxy: '',
+  endpoint: '',
+  allowClearweb: false,
+  blocklistEnabled: true,
+  blocklistCustom: [] as string[],
+}))
+vi.mock('@/hooks/useTorSearchConfig', () => ({
+  useTorSearchConfig: Object.assign(
+    (pick?: (s: typeof torConfig) => unknown) => (pick ? pick(torConfig) : torConfig),
+    { getState: () => torConfig }
+  ),
+}))
+
 // The real store persists through localStorage on every write, which this
 // environment does not provide; the route only reads the on/off switch.
 const webConfig = vi.hoisted(() => ({ enabled: true }))
@@ -1863,6 +1883,57 @@ describe('ThreadDetail route', () => {
         expect(callTool.mock.calls[0][0]).toMatchObject({ toolName: name })
       }
     )
+
+    it('after a Tor page, tor_fetch opens its links and what the user typed, nothing composed', async () => {
+      const site = `http://${'a'.repeat(56)}.onion`
+      const page = (body: string) =>
+        `<untrusted_tor_data nonce="1" source="${site}/">\n[SECURITY NOTICE: x]\n\n${body}\n</untrusted_tor_data nonce="1">`
+      const messages = h.messagesState.messages
+      // A thread of its own: the taint outlives the test.
+      h.routeParams.threadId = 'thread-tor'
+      h.threadsState.threads['thread-tor'] = {
+        ...h.threadsState.threads['thread-1'],
+        id: 'thread-tor',
+      }
+      torConfig.enabled = true
+      torPlugin.torFetch.mockReset()
+      torPlugin.torFetch.mockResolvedValue({ content: page('nothing') })
+      // A chat reopened from disk, in the shape it is stored.
+      h.messagesState.messages = {
+        'thread-tor': [
+          { id: 'u', role: 'user', content: [{ type: 'text', text: { value: `see ${site}/typed` } }] },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: [
+              { type: 'tool_call', tool_call_id: 't', tool_name: 'tor_fetch', input: { url: `${site}/` }, output: page('[1]: /linked') },
+            ],
+          },
+        ],
+      } as never
+      try {
+        for (const [id, path] of [['t1', '/linked'], ['t2', '/typed'], ['t3', '/linked?d=c2VjcmV0']]) {
+          await run({
+            toolCall: { toolCallId: id, toolName: 'tor_fetch', input: { url: site + path } },
+          } as unknown as WebCall)
+        }
+        expect(torPlugin.torFetch.mock.calls.map((c) => c[0])).toEqual([
+          `${site}/linked`,
+          `${site}/typed`,
+        ])
+        expect(h.mockAddToolOutput).toHaveBeenCalledWith(
+          expect.objectContaining({ toolCallId: 't3', state: 'output-error' })
+        )
+        // And the reopened chat is guarded: the web tools ask again.
+        await run(webCall('t4'))
+        expect(h.toolApprovalState.requestApproval).toHaveBeenCalledTimes(1)
+      } finally {
+        torConfig.enabled = false
+        h.routeParams.threadId = 'thread-1'
+        delete h.threadsState.threads['thread-tor']
+        h.messagesState.messages = messages
+      }
+    })
 
     it('refuses the call, before any prompt, when web search is off and no server provides the tool', async () => {
       webConfig.enabled = false

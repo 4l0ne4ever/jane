@@ -23,6 +23,7 @@ import {
   ConversationContent,
 } from '@/components/ai-elements/conversation'
 import { CoworkSidePanel } from '@/containers/CoworkSidePanel'
+import { historyHasTorToolCall } from '@/lib/torSearchTool'
 
 /** One row in the running/queued/waiting/finished lists. */
 function TaskRow({ run, onSelect }: { run: SubagentRun; onSelect: () => void }) {
@@ -146,7 +147,13 @@ function visibleSubagentTurns(run: SubagentRun): CoworkTurn[] {
 }
 
 /** The selected subagent's trace (live progress while running, full output when done). */
-function TaskDetail({ run }: { run: SubagentRun }) {
+function TaskDetail({
+  run,
+  torSensitive,
+}: {
+  run: SubagentRun
+  torSensitive: boolean
+}) {
   const { t } = useTranslation()
   const { containerRef, isAtBottom, handleScroll, forceScrollToBottom } =
     useAutoScroll()
@@ -154,6 +161,9 @@ function TaskDetail({ run }: { run: SubagentRun }) {
     () => coworkTurnsToUIMessages(visibleSubagentTurns(run), `sub-${run.runId}`),
     [run]
   )
+  // A child of a session that used Tor works on what Tor returned, and one
+  // that used Tor itself is the same.
+  const usedTor = torSensitive || historyHasTorToolCall(messages)
   if (messages.length === 0) {
     return (
       <div className="flex h-full items-center justify-center px-4 text-center text-sm text-main-view-fg/50">
@@ -177,6 +187,7 @@ function TaskDetail({ run }: { run: SubagentRun }) {
             isReasoningAtBottom={isAtBottom}
             onReasoningScroll={handleScroll}
             onReasoningScrollToBottom={forceScrollToBottom}
+            torSensitive={usedTor}
           />
         ))}
       </ConversationContent>
@@ -235,9 +246,12 @@ function Section({
 export function CoworkTasksPanel({
   subagents,
   monitors = [],
+  torSensitive = false,
   onClose,
 }: {
   subagents: SubagentRun[]
+  /** The session used the Tor tools (see MessageItem.torSensitive). */
+  torSensitive?: boolean
   /** The run's file monitors. Transient: they die with the run, so unlike
    * finished children they never come back from the session. */
   monitors?: MonitorView[]
@@ -285,7 +299,7 @@ export function CoworkTasksPanel({
       onClose={onClose}
     >
       {selected ? (
-        <TaskDetail run={selected} />
+        <TaskDetail run={selected} torSensitive={torSensitive} />
       ) : (
         <div className="flex h-full flex-col gap-4 overflow-y-auto p-3">
           {subagents.length === 0 && monitors.length === 0 ? (

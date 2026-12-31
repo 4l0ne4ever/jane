@@ -25,7 +25,19 @@ describe('ExternalAnchor', () => {
     const notPrevented = fireEvent.click(link)
     expect(notPrevented).toBe(false)
     expect(openExternalUrl).toHaveBeenCalledTimes(1)
-    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/a?b=1')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/a?b=1', { torSensitive: false })
+  })
+
+  it('an .onion link has no href anywhere, and Enter works like a click', () => {
+    const onion = `http://${'a'.repeat(56)}.onion/x`
+    render(<ExternalAnchor href={onion}>Onion</ExternalAnchor>)
+    const link = screen.getByRole('link', { name: 'Onion' })
+    expect(link).not.toHaveAttribute('href')
+    fireEvent.click(link)
+    fireEvent.keyDown(link, { key: 'Enter' })
+    fireEvent.keyDown(link, { key: 'a' })
+    expect(openExternalUrl).toHaveBeenCalledTimes(2)
+    expect(openExternalUrl).toHaveBeenLastCalledWith(onion, { torSensitive: false })
   })
 
   it.each([
@@ -57,6 +69,6 @@ describe('ExternalAnchor', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Web' }))
     expect(onClick).toHaveBeenCalledTimes(1)
     expect(ref.current).toBeInstanceOf(HTMLAnchorElement)
-    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/', { torSensitive: false })
   })
 })

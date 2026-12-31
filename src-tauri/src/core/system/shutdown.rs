@@ -34,6 +34,8 @@ pub async fn shutdown_cleanup<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(not(test))]
     tauri_plugin_agent_tools::tools::proc::kill_all();
 
+    crate::core::local_tools::commands::stop_managed_tor();
+
     let state = app.state::<AppState>();
     match tokio::time::timeout(
         MCP_CLEANUP_TIMEOUT,

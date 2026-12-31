@@ -16,6 +16,7 @@ import {
   IconCpu,
   IconWorld,
   IconWorldSearch,
+  IconShieldLock,
   IconFolderCode,
   IconPaperclip,
   IconPuzzle,
@@ -200,6 +201,11 @@ const SettingsMenu = () => {
       title: 'common:web_search',
       route: route.settings.web_search,
       icon: IconWorldSearch,
+    },
+    {
+      title: 'common:tor_search',
+      route: route.settings.tor_search,
+      icon: IconShieldLock,
     },
     ...(isCoworkEnabled()
       ? [

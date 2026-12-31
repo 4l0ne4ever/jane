@@ -281,8 +281,9 @@ pub(crate) async fn evaluate(
 /// The guidance message injected as the next user turn when the goal is unmet.
 /// Phrased as a continuation so the agent keeps working rather than re-asking.
 pub(crate) fn continuation_prompt(condition: &str, reason: &str) -> String {
+    let prefix = crate::core::agent::r#loop::GOAL_CONTINUATION_PREFIX;
     format!(
-        "Continue working toward this goal: {condition}\n\n\
+        "{prefix} {condition}\n\n\
 The goal is not yet met: {reason}\n\n\
 Keep going until it is satisfied. Do not stop to ask for confirmation."
     )

@@ -32,6 +32,7 @@ pub mod proc;
 pub mod sandbox;
 pub mod schema;
 pub mod spill;
+pub mod tor;
 pub mod web;
 
 /// Epoch seconds, saturating to 0 before the epoch, used to stamp spill files.
@@ -234,6 +235,9 @@ pub struct ToolContext<'a> {
     /// it. `None` keeps the default: keyless Exa, upgraded by an `EXA_API_KEY`
     /// in the environment.
     pub web_search: Option<&'a tauri_plugin_websearch::provider::WebSearchConfig>,
+    /// The backend `tor_search`/`tor_fetch` use, as the host's settings chose
+    /// it. `None` keeps the default fail-closed Tor SOCKS5h auto-probe config.
+    pub tor_search: Option<&'a tauri_plugin_torsearch::adapters::TorSearchConfig>,
     /// `project_root` is read-only: a read-only subagent working in the user's
     /// checkout. `write`/`edit` refuse any path under it (the scratch stays
     /// writable), and the shell runs only confined, with the root bound
@@ -282,6 +286,10 @@ impl std::fmt::Debug for ToolContext<'_> {
             .field(
                 "web_search",
                 &self.web_search.map(|c| c.provider.as_deref().unwrap_or("default")),
+            )
+            .field(
+                "tor_search",
+                &self.tor_search.map(|c| c.engine.as_deref().unwrap_or("auto")),
             )
             .finish()
     }
@@ -444,6 +452,7 @@ impl<'a> ToolContext<'a> {
             detach_signal: None,
             shell_cwd: None,
             web_search: None,
+            tor_search: None,
             workspace_readonly: false,
         }
     }
@@ -472,6 +481,16 @@ impl<'a> ToolContext<'a> {
         config: Option<&'a tauri_plugin_websearch::provider::WebSearchConfig>,
     ) -> Self {
         self.web_search = config;
+        self
+    }
+
+    /// Route the Tor tools to the host's chosen backend. See
+    /// [`Self::tor_search`].
+    pub fn with_tor_search(
+        mut self,
+        config: Option<&'a tauri_plugin_torsearch::adapters::TorSearchConfig>,
+    ) -> Self {
+        self.tor_search = config;
         self
     }
 
@@ -813,6 +832,18 @@ pub const BUILTIN_TOOLS: &[BuiltinTool] = &[
         capability: Capability::Net,
         path_args: &[],
     },
+    // Native, uncensored Tor / Deep Web tools. Routed strictly through a local
+    // Tor SOCKS5h proxy (fail-closed) with zero model-controlled safety flags.
+    BuiltinTool {
+        name: "tor_search",
+        capability: Capability::Net,
+        path_args: &[],
+    },
+    BuiltinTool {
+        name: "tor_fetch",
+        capability: Capability::Net,
+        path_args: &[],
+    },
 ];
 
 /// Tools that act only on the agent's own store `{skills,memory}/`
@@ -983,11 +1014,21 @@ mod tests {
 
     #[test]
     fn builtin_count_matches_expected() {
-        // 8 coding tools + 3 skill tools + 1 memory tool + 2 native web tools.
-        // `screenshot` (one of the coding tools) is desktop-only, so the headless
-        // CLI build (`feature = "tauri"` off) has one fewer.
-        let expected = if cfg!(feature = "tauri") { 14 } else { 13 };
+        // 8 coding tools + 3 skill tools + 1 memory tool + 2 native web tools
+        // + 2 native Tor tools. `screenshot` (one of the coding tools) is
+        // desktop-only, so the headless CLI build (`feature = "tauri"` off) has
+        // one fewer.
+        let expected = if cfg!(feature = "tauri") { 16 } else { 15 };
         assert_eq!(BUILTIN_TOOLS.len(), expected);
+    }
+
+    #[test]
+    fn tor_tools_are_net_capability_with_no_path_args() {
+        for name in ["tor_search", "tor_fetch"] {
+            let t = lookup(name).expect("tor tool is builtin");
+            assert_eq!(t.capability, Capability::Net, "{name}");
+            assert!(t.path_args.is_empty(), "{name}");
+        }
     }
 
     #[test]

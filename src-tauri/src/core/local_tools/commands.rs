@@ -1,7 +1,7 @@
 use super::{
-    can_install, is_jane_managed_splash, jane_splash_dir, lmstudio_home, locate, parse_version,
-    splash_app_bundle, splash_tarball_url, LocalTool, LocalToolStatus, SPLASH_TARBALL_SHA256,
-    SPLASH_VERSION,
+    can_install, is_jane_managed_splash, is_jane_managed_tor, jane_splash_dir, jane_tor_dir,
+    lmstudio_home, locate, parse_version, splash_app_bundle, splash_tarball_url, LocalTool,
+    LocalToolStatus, SPLASH_TARBALL_SHA256, SPLASH_VERSION,
 };
 use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
@@ -91,6 +91,187 @@ fi
 echo "Installed Splash $SPLASH_VERSION in $SPLASH_DIR"
 "#;
 
+/// The Tor Browser Developers signing key (Tor Project's published
+/// fingerprint). Its subkeys sign every release's `sha256sums-signed-build.txt`.
+const TOR_SIGNING_KEY_FPR: &str = "EF6E286DDA85EA2A4BA7DE684E2C6E8793298290";
+
+/// Installs the official Tor Expert Bundle into `$TOR_DIR` (`~/.jane/tor`).
+///
+/// The current release comes from the Tor Project's per-platform update file
+/// (`download-<platform>.json`: the combined `downloads.json` is deprecated
+/// and never listed Expert Bundles), and the bundle from that release's
+/// `dist.torproject.org` directory, over HTTPS only. Before anything is
+/// unpacked its SHA-256 must match `sha256sums-signed-build.txt`; when GnuPG is
+/// installed that file's signature must also verify against the pinned Tor
+/// Browser Developers key, or nothing is installed. Without GnuPG the script
+/// says so and relies on HTTPS plus the checksum. Falls back to Homebrew on
+/// macOS only when the release metadata cannot be read at all.
+const TOR_INSTALL_SCRIPT: &str = r#"set -euo pipefail
+
+OS="$(/usr/bin/uname -s)"
+ARCH="$(/usr/bin/uname -m)"
+case "$OS:$ARCH" in
+  Darwin:arm64)   PLATFORM="macos-aarch64"; META="macos" ;;
+  Darwin:x86_64)  PLATFORM="macos-x86_64";  META="macos" ;;
+  Linux:x86_64)   PLATFORM="linux-x86_64";  META="linux-x86_64" ;;
+  Linux:aarch64)  PLATFORM="linux-aarch64"; META="linux-aarch64" ;;
+  *)
+    echo "Unsupported platform for automatic Tor Expert Bundle install: $OS/$ARCH" >&2
+    exit 1
+    ;;
+esac
+
+CURL="/usr/bin/curl --proto =https --tlsv1.2 -fsSL"
+T="$(/usr/bin/mktemp -d)"
+trap '/bin/rm -rf "$T"' EXIT
+
+echo "Checking the current Tor release for $PLATFORM..."
+META_URL="https://aus1.torproject.org/torbrowser/update_3/release/download-${META}.json"
+VERSION=""
+if $CURL "$META_URL" -o "$T/meta.json" 2>/dev/null; then
+  VERSION="$(/usr/bin/sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$T/meta.json" | /usr/bin/head -n 1)"
+fi
+# A version is digits, dots and lowercase letters (16.0.4, 14.5a3); anything
+# else would be pasted into a URL and a path, so it is refused.
+case "$VERSION" in
+  ""|*[!0-9a-z.]*|.*) VERSION="" ;;
+esac
+
+if [ -z "$VERSION" ]; then
+  if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+    echo "Could not read the Tor Project release metadata; installing Tor via Homebrew..."
+    brew install tor
+    exit 0
+  fi
+  echo "Could not determine the current Tor release from $META_URL." >&2
+  exit 1
+fi
+
+DIST="https://dist.torproject.org/torbrowser/$VERSION"
+FILENAME="tor-expert-bundle-$PLATFORM-$VERSION.tar.gz"
+
+echo "Downloading $FILENAME..."
+/usr/bin/curl --proto =https --tlsv1.2 -fL --progress-bar -o "$T/$FILENAME" "$DIST/$FILENAME"
+
+if ! $CURL "$DIST/sha256sums-signed-build.txt" -o "$T/sha256sums.txt"; then
+  echo "Could not download the Tor Project checksum file; refusing an unverified binary." >&2
+  exit 1
+fi
+
+if command -v gpg >/dev/null 2>&1; then
+  echo "Verifying the checksum file's signature..."
+  if ! $CURL "$DIST/sha256sums-signed-build.txt.asc" -o "$T/sha256sums.txt.asc"; then
+    echo "Could not download the checksum file's signature; refusing an unverified binary." >&2
+    exit 1
+  fi
+  export GNUPGHOME="$T/gnupg"
+  /bin/mkdir -m 700 "$GNUPGHOME"
+  if ! $CURL "https://keys.openpgp.org/vks/v1/by-fingerprint/$TOR_SIGNING_KEY_FPR" -o "$T/signing-key.asc"; then
+    echo "Could not download the Tor Browser Developers signing key; refusing an unverified binary." >&2
+    exit 1
+  fi
+  gpg --batch --quiet --import "$T/signing-key.asc" 2>/dev/null
+  STATUS="$(gpg --batch --status-fd 1 --verify "$T/sha256sums.txt.asc" "$T/sha256sums.txt" 2>/dev/null || true)"
+  # VALIDSIG's last field is the primary key's fingerprint: the signature must
+  # come from the pinned key, not from any key that happens to verify.
+  if ! printf '%s\n' "$STATUS" | /usr/bin/grep -Eq "^\[GNUPG:\] VALIDSIG .* $TOR_SIGNING_KEY_FPR\$"; then
+    echo "The checksum file's signature did not verify against the Tor Browser Developers key; nothing was changed." >&2
+    exit 1
+  fi
+  echo "Signature OK (Tor Browser Developers key $TOR_SIGNING_KEY_FPR)."
+else
+  echo "GnuPG (gpg) is not installed: verifying by HTTPS and SHA-256 only. Install GnuPG to also check the Tor Project's signature."
+fi
+
+echo "Verifying SHA-256 checksum..."
+EXPECTED_HASH="$(/usr/bin/awk -v f="$FILENAME" '$2 == f || $2 == ("*" f) || $2 == ("./" f) { print $1; exit }' "$T/sha256sums.txt")"
+if [ -z "$EXPECTED_HASH" ]; then
+  echo "Checksum entry for $FILENAME not found; refusing an unverified binary." >&2
+  exit 1
+fi
+if command -v shasum >/dev/null 2>&1; then
+  ACTUAL_HASH="$(shasum -a 256 "$T/$FILENAME" | /usr/bin/awk '{print $1}')"
+else
+  ACTUAL_HASH="$(sha256sum "$T/$FILENAME" | /usr/bin/awk '{print $1}')"
+fi
+if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
+  echo "SHA-256 mismatch for $FILENAME (expected $EXPECTED_HASH, got $ACTUAL_HASH); nothing was changed." >&2
+  exit 1
+fi
+
+echo "Unpacking Tor Expert Bundle $VERSION..."
+NEW="$TOR_DIR.new"
+OLD="$TOR_DIR.old"
+/bin/rm -rf "$NEW" "$OLD"
+/bin/mkdir -p "$NEW"
+/usr/bin/tar -xzf "$T/$FILENAME" -C "$NEW"
+
+if [ ! -f "$NEW/tor/tor" ]; then
+  echo "The Tor Expert Bundle archive did not contain tor/tor; nothing was changed." >&2
+  /bin/rm -rf "$NEW"
+  exit 1
+fi
+
+/bin/chmod 0755 "$NEW/tor/tor"
+# The macOS bundle ships a `tor` whose header was edited after it was signed,
+# and Apple Silicon kills such a program at launch. The archive has matched its
+# published hash by now, so an ad-hoc signature vouches for nothing new.
+if [ "$OS" = Darwin ] && ! /usr/bin/codesign --verify "$NEW/tor/tor" 2>/dev/null; then
+  /usr/bin/codesign --force --sign - "$NEW/tor/tor"
+fi
+# Run it before it replaces a copy that works.
+if ! "$NEW/tor/tor" --version; then
+  echo "The downloaded Tor does not run on this computer; nothing was changed." >&2
+  /bin/rm -rf "$NEW"
+  exit 1
+fi
+if [ -e "$TOR_DIR" ]; then
+  # Keep the existing Tor state (guards, consensus cache) across upgrades.
+  if [ -d "$TOR_DIR/state" ]; then
+    /bin/mv "$TOR_DIR/state" "$NEW/state"
+  fi
+  /bin/mv "$TOR_DIR" "$OLD"
+fi
+/bin/mv "$NEW" "$TOR_DIR"
+/bin/rm -rf "$OLD"
+echo "Installed Tor Expert Bundle $VERSION in $TOR_DIR"
+"#;
+
+/// The Windows counterpart of [`TOR_INSTALL_SCRIPT`]: the same release file,
+/// URL and SHA-256 check, unpacked next to `$TOR_DIR` and swapped in only
+/// once it holds `tor\tor.exe`. Windows has no GnuPG by default, so the
+/// checksum over HTTPS is what verifies it.
+const TOR_INSTALL_PS1: &str = r#"$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$meta = Invoke-RestMethod -Uri 'https://aus1.torproject.org/torbrowser/update_3/release/download-windows-x86_64.json'
+$version = [string]$meta.version
+if ($version -notmatch '^[0-9][0-9a-z.]*$') { throw 'Could not determine the current Tor release' }
+$dist = "https://dist.torproject.org/torbrowser/$version"
+$file = "tor-expert-bundle-windows-x86_64-$version.tar.gz"
+$tmp = Join-Path $env:TEMP ("jane-tor-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri "$dist/$file" -OutFile (Join-Path $tmp $file)
+  $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$dist/sha256sums-signed-build.txt").Content
+  if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
+  $line = $sums -split "`n" | Where-Object { ($_ -split '\s+')[1] -eq $file } | Select-Object -First 1
+  if (-not $line) { throw "SHA-256 entry not found for $file" }
+  $expected = ($line -split '\s+')[0].Trim().ToLowerInvariant()
+  $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $file)).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) { throw "SHA-256 mismatch for $file; nothing was changed" }
+  $new = "$env:TOR_DIR.new"
+  if (Test-Path $new) { Remove-Item -Recurse -Force $new }
+  New-Item -ItemType Directory -Path $new | Out-Null
+  tar -xzf (Join-Path $tmp $file) -C $new
+  if (-not (Test-Path (Join-Path $new 'tor\tor.exe'))) { throw 'The archive did not contain tor\tor.exe; nothing was changed' }
+  if (Test-Path (Join-Path $env:TOR_DIR 'state')) { Move-Item (Join-Path $env:TOR_DIR 'state') (Join-Path $new 'state') }
+  if (Test-Path $env:TOR_DIR) { Remove-Item -Recurse -Force $env:TOR_DIR }
+  Move-Item $new $env:TOR_DIR
+  & (Join-Path $env:TOR_DIR 'tor\tor.exe') --version
+} finally {
+  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}"#;
+
 #[derive(Clone, Serialize)]
 struct InstallEvent {
     id: LocalTool,
@@ -99,6 +280,35 @@ struct InstallEvent {
 
 static INSTALLING: Mutex<Option<HashSet<LocalTool>>> = Mutex::new(None);
 static SPLASH_CHILD_PID: Mutex<Option<u32>> = Mutex::new(None);
+static TOR_CHILD_PID: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Stops any Jane-managed Tor daemon child on app shutdown so it never leaks
+/// as an orphan process after Jane exits.
+pub fn stop_managed_tor() {
+    let pid = TOR_CHILD_PID
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    let Some(pid) = pid else { return };
+    log::info!("local tools: stopping Jane-managed Tor daemon (pid {pid}) on shutdown");
+    #[cfg(unix)]
+    {
+        if let Ok(p) = libc::pid_t::try_from(pid) {
+            unsafe {
+                libc::kill(p, libc::SIGTERM);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
 
 /// Releases `tool` from `INSTALLING` even if the install future is cancelled or panics.
 struct InstallGuard(LocalTool);
@@ -240,8 +450,10 @@ async fn probe_tool(tool: LocalTool, home: &Path) -> LocalToolStatus {
         Some(p) => tool_version(tool, p).await,
         None => None,
     };
-    let managed = matches!(tool, LocalTool::Splash)
-        && path.as_deref().is_some_and(|p| is_jane_managed_splash(p, home));
+    let managed = (matches!(tool, LocalTool::Splash)
+        && path.as_deref().is_some_and(|p| is_jane_managed_splash(p, home)))
+        || (matches!(tool, LocalTool::Tor)
+            && path.as_deref().is_some_and(|p| is_jane_managed_tor(p, home)));
     // Splash.app without the CLI: installed, but its GUI binary is not probed.
     if path.is_none() && matches!(tool, LocalTool::Splash) {
         if let Some(app) = splash_app_bundle(home) {
@@ -295,13 +507,14 @@ async fn app_bundle_version(app: &Path) -> Option<String> {
 #[tauri::command]
 pub async fn detect_local_tools() -> Result<Vec<LocalToolStatus>, String> {
     let home = home()?;
-    let (ollama, lmstudio, splash, hf) = tokio::join!(
+    let (ollama, lmstudio, splash, hf, tor) = tokio::join!(
         probe_tool(LocalTool::Ollama, &home),
         probe_tool(LocalTool::Lmstudio, &home),
         probe_tool(LocalTool::Splash, &home),
         probe_tool(LocalTool::Hf, &home),
+        probe_tool(LocalTool::Tor, &home),
     );
-    Ok(vec![ollama, lmstudio, splash, hf])
+    Ok(vec![ollama, lmstudio, splash, hf, tor])
 }
 
 /// The command that installs `tool`, and starts it where it is a server.
@@ -319,6 +532,10 @@ fn install_command(tool: LocalTool, home: &Path) -> Result<Command, String> {
             let mut cmd = Command::new("powershell.exe");
             let script = match tool {
                 LocalTool::Ollama => "irm https://ollama.com/install.ps1 | iex",
+                LocalTool::Tor => {
+                    cmd.env("TOR_DIR", jane_tor_dir(home));
+                    TOR_INSTALL_PS1
+                }
                 _ => {
                     let lms = lmstudio_home(home).join("bin").join("lms.exe");
                     cmd.env("JANE_LMS_BIN", &lms);
@@ -390,6 +607,13 @@ echo "Installed to $DEST/Ollama.app, starting it..."
             Ok(cmd)
         }
         LocalTool::Splash => Err("Splash is only supported on Apple Silicon macOS".into()),
+        LocalTool::Tor => {
+            let mut cmd = Command::new("/bin/bash");
+            cmd.args(["-c", TOR_INSTALL_SCRIPT])
+                .env("TOR_DIR", jane_tor_dir(home))
+                .env("TOR_SIGNING_KEY_FPR", TOR_SIGNING_KEY_FPR);
+            Ok(cmd)
+        }
         LocalTool::Lmstudio => {
             let script = r#"set -euo pipefail
 curl -fsSL https://lmstudio.ai/install.sh | bash
@@ -657,6 +881,73 @@ pub async fn start_local_tool<R: Runtime>(
             let mut cmd = Command::new(path.expect("checked above"));
             cmd.args(lmstudio_start_args(port));
             cmd
+        }
+        LocalTool::Tor => {
+            let target_port = port.unwrap_or(9050);
+            // If Tor is already listening on the target port (system Tor or
+            // Tor Browser), treat start as a no-op success.
+            if !local_port_free(target_port) {
+                log::info!("local tools: Tor already listening on 127.0.0.1:{target_port}");
+                return Ok(());
+            }
+            let tor_bin = path.expect("checked above");
+            let state_dir = jane_tor_dir(&home).join("state");
+            std::fs::create_dir_all(&state_dir)
+                .map_err(|e| format!("Could not create Tor state dir: {e}"))?;
+            let mut cmd = Command::new(&tor_bin);
+            cmd.args([
+                "--SocksPort",
+                &format!("127.0.0.1:{target_port} IsolateSOCKSAuth"),
+                "--DataDirectory",
+            ])
+            .arg(&state_dir)
+            .args(["--ClientOnly", "1"]);
+            let geoip = jane_tor_dir(&home).join("data").join("geoip");
+            if geoip.is_file() {
+                cmd.arg("--GeoIPFile").arg(geoip);
+            }
+            let geoip6 = jane_tor_dir(&home).join("data").join("geoip6");
+            if geoip6.is_file() {
+                cmd.arg("--GeoIPv6File").arg(geoip6);
+            }
+            strip_appimage_env(&mut cmd);
+            cmd.env("PATH", installer_path(&home))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000);
+            log::info!("local tools: starting Tor daemon on 127.0.0.1:{target_port}");
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Could not start Tor daemon: {e}"))?;
+            let pid = child.id();
+            match tokio::time::timeout(Duration::from_millis(1200), child.wait()).await {
+                Ok(status) => {
+                    let code = match status {
+                        Ok(s) => s
+                            .code()
+                            .map(|c| format!("code {c}"))
+                            .unwrap_or_else(|| "a signal".into()),
+                        Err(e) => e.to_string(),
+                    };
+                    return Err(format!("Tor daemon exited right away ({code})"));
+                }
+                Err(_) => {
+                    if let Ok(mut guard) = TOR_CHILD_PID.lock() {
+                        *guard = pid;
+                    }
+                    tokio::spawn(async move {
+                        let _ = child.wait().await;
+                        if let Ok(mut guard) = TOR_CHILD_PID.lock() {
+                            if *guard == pid {
+                                *guard = None;
+                            }
+                        }
+                    });
+                    return Ok(());
+                }
+            }
         }
     };
     strip_appimage_env(&mut cmd);
@@ -1126,6 +1417,12 @@ fn is_ollama_process(args: &str) -> bool {
     matches!(exe_name(args), "ollama" | "Ollama")
 }
 
+/// A Tor daemon started by Jane with `--DataDirectory` under `.jane/tor/state`.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_jane_tor_process(args: &str) -> bool {
+    exe_name(args) == "tor" && args.contains(".jane/tor/state")
+}
+
 /// A process of a running `splash serve`: the `install/launcher.py serve` it
 /// starts as, the `python -m server.server` the launcher leaves running (it
 /// outlives the launcher, so Jane is no longer its parent), the
@@ -1390,6 +1687,28 @@ pub async fn stop_local_tool<R: Runtime>(
             {
                 Err("Splash is only supported on Apple Silicon macOS".into())
             }
+        }
+        LocalTool::Tor => {
+            stop_managed_tor();
+            #[cfg(target_os = "macos")]
+            {
+                if run_ok("/bin/launchctl", &["list", "homebrew.mxcl.tor"]).await {
+                    if let Some(brew) = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+                        .into_iter()
+                        .find(|b| Path::new(b).is_file())
+                    {
+                        let _ = run_ok(brew, &["services", "stop", "tor"]).await;
+                    }
+                }
+            }
+            #[cfg(unix)]
+            {
+                let left = terminate_and_wait(is_jane_tor_process).await?;
+                if !left.is_empty() {
+                    signal(&left, "KILL").await;
+                }
+            }
+            Ok(())
         }
     }
 }
@@ -2031,6 +2350,88 @@ mod tests {
         let origins = jane_origins();
         assert!(origins.contains(&"tauri://localhost"));
         assert!(origins.contains(&"http://tauri.localhost"));
+    }
+
+    #[test]
+    fn tor_install_script_verifies_before_unpacking() {
+        let script = TOR_INSTALL_SCRIPT;
+        // The deprecated combined file lists only Tor Browser, never the bundle.
+        assert!(!script.contains("downloads.json"));
+        let at = |needle: &str| {
+            script
+                .find(needle)
+                .unwrap_or_else(|| panic!("script lacks {needle:?}"))
+        };
+        let meta = at("release/download-${META}.json");
+        let download = at(r#"-o "$T/$FILENAME" "$DIST/$FILENAME""#);
+        let sums = at(r#""$DIST/sha256sums-signed-build.txt" -o"#);
+        let signature = at("--verify");
+        let checksum = at(r#"if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]"#);
+        let unpack = at("tar -xzf");
+        let replace = at(r#"/bin/mv "$NEW" "$TOR_DIR""#);
+        assert!(meta < download && download < sums && sums < signature);
+        assert!(signature < checksum && checksum < unpack && unpack < replace);
+        // Re-signed only once the hash matched, and run before it replaces
+        // anything: the macOS bundle's own signature is broken.
+        let resign = at("codesign --force --sign -");
+        let runs = at(r#"if ! "$NEW/tor/tor" --version"#);
+        assert!(checksum < resign && unpack < resign && resign < runs && runs < replace);
+        // Every download is HTTPS-only, and the signer is the pinned key.
+        assert!(script.contains("--proto =https"));
+        assert!(script.contains(r#"VALIDSIG .* $TOR_SIGNING_KEY_FPR\$"#));
+        assert_eq!(TOR_SIGNING_KEY_FPR.len(), 40);
+        assert!(TOR_SIGNING_KEY_FPR.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn tor_install_ps1_checks_the_hash_before_unpacking() {
+        let ps1 = TOR_INSTALL_PS1;
+        assert!(!ps1.contains("downloads.json"));
+        let hash = ps1.find("if ($actual -ne $expected)").unwrap();
+        let unpack = ps1.find("tar -xzf").unwrap();
+        let swap = ps1.find("Move-Item $new $env:TOR_DIR").unwrap();
+        assert!(ps1.contains("download-windows-x86_64.json"));
+        assert!(hash < unpack && unpack < swap);
+    }
+
+    /// The version check is run as the script runs it: whatever the release
+    /// file says, only a plain version string reaches the URL and the path.
+    #[cfg(unix)]
+    #[test]
+    fn tor_install_script_refuses_a_hostile_version() {
+        let start = TOR_INSTALL_SCRIPT.find(r#"case "$VERSION" in"#).unwrap();
+        let end = start + TOR_INSTALL_SCRIPT[start..].find("esac").unwrap() + 4;
+        let check = &TOR_INSTALL_SCRIPT[start..end];
+        for (input, kept) in [
+            ("16.0.4", true),
+            ("14.5a3", true),
+            ("", false),
+            ("../../evil", false),
+            ("16.0.4;rm -rf x", false),
+            ("16.0.4/../x", false),
+            (".hidden", false),
+            ("16 0", false),
+            ("$(id)", false),
+            ("16.0.4\nx", false),
+        ] {
+            let out = std::process::Command::new("/bin/bash")
+                .arg("-c")
+                .arg(format!("{check}\nprintf %s \"$VERSION\""))
+                .env("VERSION", input)
+                .output()
+                .unwrap();
+            let got = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(got, if kept { input } else { "" }, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn matches_only_jane_managed_tor_processes() {
+        assert!(is_jane_tor_process(
+            "/Users/u/.jane/tor/tor/tor --SocksPort 127.0.0.1:9050 IsolateSOCKSAuth --DataDirectory /Users/u/.jane/tor/state --ClientOnly 1"
+        ));
+        assert!(!is_jane_tor_process("/usr/bin/tor -f /etc/tor/torrc"));
+        assert!(!is_jane_tor_process("/bin/zsh -c grep .jane/tor/state"));
     }
 
 }

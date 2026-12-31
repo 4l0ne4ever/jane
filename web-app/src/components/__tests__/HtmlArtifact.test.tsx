@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HtmlArtifact } from '../HtmlArtifact'
+import { TorSensitiveContext } from '@/lib/torPrivacy'
 
 vi.mock('@/i18n/react-i18next-compat', () => ({
   useTranslation: () => ({
@@ -26,6 +27,18 @@ describe('HtmlArtifact', () => {
     render(<HtmlArtifact code={HTML} />)
     expect(screen.getByTestId('html-artifact-iframe')).toBeInTheDocument()
     expect(screen.queryByTestId('code-block')).not.toBeInTheDocument()
+  })
+
+  it('runs nothing in a conversation that used Tor until asked', async () => {
+    const user = userEvent.setup()
+    render(
+      <TorSensitiveContext.Provider value={true}>
+        <HtmlArtifact code={HTML} />
+      </TorSensitiveContext.Provider>
+    )
+    expect(screen.queryByTestId('html-artifact-iframe')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common:torPreviewShow' }))
+    expect(screen.getByTestId('html-artifact-iframe')).toBeInTheDocument()
   })
 
   it('switches back to the Code view on demand', async () => {

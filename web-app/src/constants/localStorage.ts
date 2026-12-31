@@ -14,6 +14,7 @@ export const localStorageKey = {
   settingLocalApiServer: 'setting-local-api-server',
   settingProxyConfig: 'setting-proxy-config',
   settingWebSearch: 'setting-web-search',
+  settingTorSearch: 'setting-tor-search',
   settingCowork: 'setting-cowork',
   settingImageAttachments: 'setting-image-attachments',
   settingChatShell: 'setting-chat-shell',
